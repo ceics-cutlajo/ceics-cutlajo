@@ -264,7 +264,11 @@ export async function POST(req: NextRequest) {
           },
           // El cliente compartido tiene timeout default de 55s, insuficiente para
           // Sonnet sobre documentos largos. Subimos a 290s (bajo maxDuration=300).
-          { timeout: 290_000, maxRetries: 1 },
+          // maxRetries:0 — un reintento tras timeout arrancaría a los ~290s y
+          // Vercel mataría el proceso a los 300s sin correr el catch (mismo
+          // patrón del bug del spinner). Mejor fallar limpio: no queda
+          // pre_informe escrito, así que se puede relanzar la generación.
+          { timeout: 290_000, maxRetries: 0 },
         );
         const textBlock = response.content.find((b) => b.type === "text");
         if (!textBlock || textBlock.type !== "text") {
@@ -362,7 +366,7 @@ export async function POST(req: NextRequest) {
       .insert({
         protocolo_id: body.protocoloId,
         version: rondaActual,
-        generado_por: "route-handler-sonnet-4-6",
+        generado_por: "route-handler-sonnet-5",
         modelo_usado: MODELO_PRE_DICTAMEN,
         contenido: validated.data,
         resumen_ejecutivo: validated.data.resumen_ejecutivo,

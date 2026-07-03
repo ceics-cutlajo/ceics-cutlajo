@@ -61,11 +61,16 @@ export const MAX_PAGINAS_PDF_OCR = 100;
 // razonamiento, no mecánica: Sonnet justifica mejor por qué un ítem se satisface
 // (o no) citando el documento que lo sustenta. Corre en Vercel Pro con budget de
 // 300s, suficiente para Sonnet sobre documentos largos.
-export const MODELO_PRE_DICTAMEN = "claude-sonnet-4-6";
-// 16000 (era 8000): el detalle por ítem (items_evaluados con observación y
-// fuente por cada CHK-NNN aplicable) genera bastante más salida que el veredicto
-// por bloque solo. 16K da holgura para evitar truncación del JSON.
-export const MAX_TOKENS_PRE_DICTAMEN = 16000;
+// Sonnet 5 (2026-07-02, era Sonnet 4.6): mejor verificación ítem-por-ítem en
+// documentos largos + razonamiento adaptativo (activo por defecto al omitir
+// `thinking`; el bloque de razonamiento va ANTES del texto — el parser ya
+// busca el bloque `text` por tipo, no por posición).
+export const MODELO_PRE_DICTAMEN = "claude-sonnet-5";
+// 32000 (era 16000): en Sonnet 5 el razonamiento adaptativo consume de este
+// mismo tope antes de la respuesta, y su tokenizador cuenta ~30% más tokens
+// por el mismo texto. 32K evita que el JSON llegue truncado. Es un tope, no
+// un costo: solo se paga lo que el modelo genera.
+export const MAX_TOKENS_PRE_DICTAMEN = 32000;
 
 // Resumen de observaciones (sesión 10, Job 3): Haiku 4.5 — síntesis de los
 // comentarios del comité en observaciones formales para el acta. Tarea de
