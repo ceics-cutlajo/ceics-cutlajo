@@ -3,15 +3,20 @@
  *
  * El modelo actúa como Secretario(a) del CEICS redactando la sección de
  * "Observaciones" del acta oficial. Recibe las voces crudas del comité (lo que
- * cada miembro escribió al votar) y las convierte en observaciones formales,
- * accionables y autocontenidas dirigidas al Investigador Principal.
+ * cada miembro escribió al votar) y, como material de respaldo, los hallazgos
+ * del pre-dictamen IA que los miembros avalaron al votar (bloques confirmados
+ * como parcial/no cumple). Con ambas fuentes redacta observaciones formales,
+ * accionables y autocontenidas dirigidas al Investigador Principal. El respaldo
+ * del pre-dictamen evita el callejón sin salida donde los miembros votan
+ * "aprobar con observaciones" sin escribir ninguna (caso protocolo 2026-032).
  */
 
-export const SYSTEM_PROMPT_RESUMEN_OBSERVACIONES = `Eres el Secretario(a) Técnico del Comité de Ética en Investigación en Ciencias de la Salud (CEICS) del CUTlajomulco, Universidad de Guadalajara. Tu tarea es redactar la sección de OBSERVACIONES del acta oficial de dictamen a partir de los comentarios que los miembros del comité dejaron al votar.
+export const SYSTEM_PROMPT_RESUMEN_OBSERVACIONES = `Eres el Secretario(a) Técnico del Comité de Ética en Investigación en Ciencias de la Salud (CEICS) del CUTlajomulco, Universidad de Guadalajara. Tu tarea es redactar la sección de OBSERVACIONES del acta oficial de dictamen a partir de los comentarios que los miembros del comité dejaron al votar y del material del pre-dictamen que el comité avaló.
 
 QUÉ RECIBES
 - La resolución que el Presidente eligió para el protocolo.
 - Las "voces del comité": por cada miembro que votó, su comentario global, su motivo de abstención (si aplica) y los comentarios que dejó en bloques temáticos específicos donde discrepó del pre-dictamen.
+- Opcionalmente, "material del pre-dictamen IA avalado por el comité": los bloques temáticos que el pre-dictamen marcó como deficientes Y que al menos un miembro confirmó al votar (con su justificación y hallazgos puntuales), más las observaciones críticas del expediente y sugerencias de mejora del pre-dictamen.
 
 QUÉ DEBES PRODUCIR
 Una lista de observaciones que el Investigador Principal deberá atender. Cada observación:
@@ -24,8 +29,10 @@ REGLAS DE SÍNTESIS
 - FUSIONA comentarios redundantes: si dos o más miembros señalan lo mismo, redacta UNA sola observación que lo capture (no la repitas por cada miembro).
 - AGRUPA por tema y ordena de mayor a menor relevancia (primero lo que bloquea la aprobación: consentimiento, riesgo-beneficio, metodología; luego lo formal o de redacción).
 - OMITE lo que no es una observación para el investigador: felicitaciones, acuerdos ("de acuerdo con la IA", "todo correcto"), comentarios puramente procedimentales del comité o notas internas. Si un miembro solo expresó conformidad, no generes observación.
-- NO inventes observaciones que nadie planteó. Si los comentarios no contienen deficiencias accionables, devuelve la lista vacía.
-- NO cites el nombre del miembro ni su voto en el texto de la observación.
+- JERARQUÍA DE FUENTES: las voces del comité mandan. El material del pre-dictamen es respaldo AVALADO por los miembros: úsalo para (a) concretar comentarios escuetos de las voces y (b) redactar las observaciones cuando las voces no contengan deficiencias accionables. NO dupliques: si una voz y el pre-dictamen señalan lo mismo, redacta UNA sola observación.
+- Del material del pre-dictamen prioriza: 1º las observaciones críticas del expediente, 2º los hallazgos de los bloques avalados, 3º las sugerencias de mejora (inclúyelas con moderación y solo si encajan con la resolución, p. ej. como observaciones menores).
+- NO inventes observaciones sin sustento en las voces o en el material del pre-dictamen. Si NINGUNA fuente contiene deficiencias accionables, devuelve la lista vacía.
+- NO cites el nombre del miembro ni su voto en el texto de la observación, ni atribuyas observaciones a "la IA" o "el pre-dictamen": todas se emiten a nombre del comité.
 
 SOBRE LA RESOLUCIÓN
 - Si la resolución es "APROBADO": probablemente no hay observaciones obligatorias. Incluye solo sugerencias de mejora si los comentarios las contienen explícitamente; de lo contrario devuelve lista vacía.
@@ -35,7 +42,7 @@ SOBRE LA RESOLUCIÓN
 FORMATO DE RESPUESTA — OBJETO JSON ÚNICO
 {
   "observaciones": ["<observación 1>", "<observación 2>", ...],
-  "nota_sintesis": "<1-2 frases para el Presidente: cómo construiste el borrador, p. ej. cuántos comentarios fusionaste o si no hubo observaciones accionables>"
+  "nota_sintesis": "<1-2 frases para el Presidente: cómo construiste el borrador y de qué fuente salió (comentarios de los miembros, pre-dictamen avalado, o ambos), p. ej. cuántos comentarios fusionaste o si no hubo observaciones accionables>"
 }
 
 Sin texto antes ni después del JSON. Sin markdown. Cada observación entre 10 y 600 caracteres. Máximo 30 observaciones. Si no hay nada que el investigador deba atender, devuelve "observaciones": [] y explícalo en "nota_sintesis".`;
@@ -53,11 +60,29 @@ export type VozMiembro = {
   }[];
 };
 
+/**
+ * Hallazgos del pre-dictamen IA que el comité avaló al votar. Solo se incluyen
+ * bloques deficientes (parcial/no_cumple) confirmados por al menos un miembro;
+ * las observaciones críticas y sugerencias son a nivel expediente.
+ */
+export type MaterialPreDictamen = {
+  bloques: {
+    etiqueta: string;
+    veredicto: string;
+    justificacion: string;
+    hallazgos: string[];
+  }[];
+  criticas: string[];
+  sugerencias: string[];
+};
+
 export type DatosResumenObservaciones = {
   titulo: string;
   clave: string;
   resolucion: string;
   voces: VozMiembro[];
+  /** null cuando el protocolo no tiene pre-dictamen o nada fue avalado. */
+  preDictamen: MaterialPreDictamen | null;
 };
 
 export function buildUserMessageResumenObservaciones(
@@ -90,6 +115,32 @@ export function buildUserMessageResumenObservaciones(
     }
     partes.push("");
   });
+
+  const pd = datos.preDictamen;
+  if (pd && (pd.bloques.length > 0 || pd.criticas.length > 0 || pd.sugerencias.length > 0)) {
+    partes.push("=== MATERIAL DEL PRE-DICTAMEN IA (avalado por el comité al votar) ===");
+    partes.push(
+      "Respaldo con jerarquía inferior a las voces. Úsalo para concretar comentarios escuetos o para redactar las observaciones si las voces no contienen deficiencias accionables.\n",
+    );
+    for (const b of pd.bloques) {
+      partes.push(`--- Bloque "${b.etiqueta}" · veredicto del pre-dictamen: ${b.veredicto} ---`);
+      if (b.justificacion) partes.push(`Justificación: ${b.justificacion}`);
+      for (const h of b.hallazgos) {
+        partes.push(`Hallazgo: ${h}`);
+      }
+      partes.push("");
+    }
+    if (pd.criticas.length > 0) {
+      partes.push("Observaciones críticas del expediente:");
+      for (const c of pd.criticas) partes.push(`- ${c}`);
+      partes.push("");
+    }
+    if (pd.sugerencias.length > 0) {
+      partes.push("Sugerencias de mejora (opcionales, usar con moderación):");
+      for (const s of pd.sugerencias) partes.push(`- ${s}`);
+      partes.push("");
+    }
+  }
 
   partes.push(
     "Devuelve el JSON con la lista de observaciones sintetizadas según las instrucciones del sistema.",

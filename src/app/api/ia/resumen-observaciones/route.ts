@@ -6,6 +6,13 @@
  * lista de observaciones formales y accionables dirigidas al Investigador
  * Principal.
  *
+ * Como material de respaldo incluye los hallazgos del pre-dictamen IA que el
+ * comité AVALÓ al votar (bloques parcial/no_cumple confirmados por al menos un
+ * miembro con `acordado_con_ia` o con su propio veredicto), más las
+ * observaciones críticas y sugerencias del pre-informe. Así el borrador no
+ * queda vacío cuando los miembros votan "aprobar con observaciones" sin
+ * escribir comentarios (caso protocolo 2026-032).
+ *
  * Disparado on-demand desde el formulario de dictamen del Presidente/Secretario
  * (botón "Generar borrador con IA"). El resultado NO se persiste: se devuelve al
  * cliente para rellenar el textarea de observaciones, que el Presidente revisa y
@@ -24,6 +31,7 @@ import {
   SYSTEM_PROMPT_RESUMEN_OBSERVACIONES,
   buildUserMessageResumenObservaciones,
   type VozMiembro,
+  type MaterialPreDictamen,
 } from "@/lib/ia/prompt-resumen-observaciones";
 import { resumenObservacionesSchema } from "@/lib/ia/schema-resumen-observaciones";
 import { resolucionDesdeRecomendacion } from "@/lib/actas/schemas";
@@ -164,6 +172,22 @@ export async function POST(req: NextRequest) {
     };
   });
 
+  // 6.5 Material de respaldo: hallazgos del pre-dictamen que el comité avaló.
+  // "Avalado" = al menos un miembro marcó ese bloque como parcial/no_cumple al
+  // votar (confirmando a la IA o con veredicto propio).
+  const bloquesAvalados = new Set<string>();
+  for (const b of bloquesRows ?? []) {
+    const res = b.resultado as string | null;
+    if (res === "parcial" || res === "no_cumple") {
+      bloquesAvalados.add(b.bloque as string);
+    }
+  }
+  const materialPre = await construirMaterialPreDictamen(
+    admin,
+    body.protocoloId,
+    bloquesAvalados,
+  );
+
   // ¿Hay algo que sintetizar?
   const hayContenido = voces.some(
     (v) =>
@@ -171,12 +195,12 @@ export async function POST(req: NextRequest) {
       (v.motivo_abstencion && v.motivo_abstencion.trim().length > 0) ||
       v.bloques.length > 0,
   );
-  if (!hayContenido) {
+  if (!hayContenido && !materialPre) {
     return NextResponse.json({
       ok: true,
       observaciones: [],
       nota_sintesis:
-        "El comité no dejó comentarios escritos al votar; no hay observaciones que sintetizar. Redáctalas manualmente si la resolución lo requiere.",
+        "El comité no dejó comentarios escritos al votar y el pre-dictamen no tiene hallazgos avalados; no hay observaciones que sintetizar. Redáctalas manualmente si la resolución lo requiere.",
     });
   }
 
@@ -198,6 +222,7 @@ export async function POST(req: NextRequest) {
             clave: prot.clave ?? "(sin clave)",
             resolucion,
             voces,
+            preDictamen: materialPre,
           }),
         },
       ],
@@ -239,6 +264,8 @@ export async function POST(req: NextRequest) {
         observaciones_generadas: validado.data.observaciones.length,
         tokens_input: response.usage.input_tokens,
         tokens_output: response.usage.output_tokens,
+        uso_pre_dictamen: materialPre != null,
+        bloques_pre_dictamen: materialPre?.bloques.length ?? 0,
       },
     });
 
@@ -261,6 +288,81 @@ export async function POST(req: NextRequest) {
       { status: 500 },
     );
   }
+}
+
+/**
+ * Arma el material de respaldo desde el pre-informe más reciente del protocolo.
+ * Solo incluye bloques deficientes (parcial/no_cumple) que el comité avaló al
+ * votar; las observaciones críticas y sugerencias del expediente se incluyen
+ * siempre que existan. Devuelve null si no hay pre-informe o nada utilizable.
+ */
+async function construirMaterialPreDictamen(
+  admin: ReturnType<typeof createAdminClient>,
+  protocoloId: string,
+  bloquesAvalados: Set<string>,
+): Promise<MaterialPreDictamen | null> {
+  const { data: preInf } = await admin
+    .from("pre_informes")
+    .select("contenido, observaciones_criticas, sugerencias")
+    .eq("protocolo_id", protocoloId)
+    .order("generado_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (!preInf) return null;
+
+  const soloTextos = (v: unknown, max: number, tope: number): string[] =>
+    Array.isArray(v)
+      ? v
+          .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+          .slice(0, max)
+          .map((x) => x.trim().slice(0, tope))
+      : [];
+
+  type ItemPre = { id?: unknown; resultado?: unknown; observacion?: unknown };
+  type BloquePre = {
+    resultado?: unknown;
+    justificacion?: unknown;
+    items_evaluados?: unknown;
+  };
+  const contenido = preInf.contenido as unknown as {
+    bloques?: Record<string, BloquePre | null>;
+  } | null;
+
+  const bloques: MaterialPreDictamen["bloques"] = [];
+  for (const [cat, b] of Object.entries(contenido?.bloques ?? {})) {
+    const veredicto = typeof b?.resultado === "string" ? b.resultado : "";
+    if (veredicto !== "parcial" && veredicto !== "no_cumple") continue;
+    if (!bloquesAvalados.has(cat)) continue;
+    const items = Array.isArray(b?.items_evaluados)
+      ? (b.items_evaluados as ItemPre[])
+      : [];
+    const hallazgos = items
+      .filter((it) => it.resultado === "parcial" || it.resultado === "no_cumple")
+      .map((it) => {
+        const id = typeof it.id === "string" ? it.id : "ítem";
+        const obs = typeof it.observacion === "string" ? it.observacion.trim() : "";
+        return obs ? `${id}: ${obs}`.slice(0, 300) : "";
+      })
+      .filter((h) => h.length > 0)
+      .slice(0, 8);
+    bloques.push({
+      etiqueta: ETIQUETAS_CATEGORIA[cat as Categoria] ?? cat,
+      veredicto: veredicto === "no_cumple" ? "no cumple" : "cumple parcialmente",
+      justificacion:
+        typeof b?.justificacion === "string"
+          ? b.justificacion.trim().slice(0, 900)
+          : "",
+      hallazgos,
+    });
+  }
+
+  const criticas = soloTextos(preInf.observaciones_criticas, 10, 600);
+  const sugerencias = soloTextos(preInf.sugerencias, 12, 400);
+
+  if (bloques.length === 0 && criticas.length === 0 && sugerencias.length === 0) {
+    return null;
+  }
+  return { bloques, criticas, sugerencias };
 }
 
 /**

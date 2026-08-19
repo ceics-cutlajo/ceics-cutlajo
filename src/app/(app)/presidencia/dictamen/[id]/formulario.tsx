@@ -41,10 +41,14 @@ export function FormularioDictamen({
   const [iaPending, setIaPending] = useState(false);
   const [iaError, setIaError] = useState<string | null>(null);
   const [iaNota, setIaNota] = useState<string | null>(null);
+  // true cuando la IA respondió bien pero SIN observaciones: el formulario debe
+  // decirle al Presidente cómo destrabarse (redactar a mano o cambiar resolución).
+  const [iaSinResultado, setIaSinResultado] = useState(false);
 
   async function handleGenerarBorradorIA() {
     setIaError(null);
     setIaNota(null);
+    setIaSinResultado(false);
     setIaPending(true);
     try {
       const resp = await fetch("/api/ia/resumen-observaciones", {
@@ -65,6 +69,7 @@ export function FormularioDictamen({
           json?.nota_sintesis ??
             "La IA no encontró observaciones que sintetizar a partir de los comentarios del comité.",
         );
+        setIaSinResultado(true);
         return;
       }
       const nuevo = generadas.join("\n");
@@ -262,6 +267,15 @@ export function FormularioDictamen({
           {iaNota && (
             <p className="mt-2 text-xs leading-relaxed text-ink-600">{iaNota}</p>
           )}
+          {iaSinResultado && requiereObservaciones && (
+            <p className="mt-2 text-xs leading-relaxed text-warn">
+              La resolución elegida exige al menos una observación y la IA no
+              encontró ninguna accionable. Para destrabarte: redacta al menos una
+              observación manualmente en el recuadro de abajo, o —si consideras
+              que el comité aprobó sin observaciones— cambia la resolución a
+              «APROBADO».
+            </p>
+          )}
           {iaError && (
             <p className="mt-2 text-xs leading-relaxed text-bad">{iaError}</p>
           )}
@@ -292,14 +306,23 @@ export function FormularioDictamen({
 
       <footer className="border-t border-ink-200 pt-6">
         {!confirmar ? (
-          <button
-            type="button"
-            onClick={() => setConfirmar(true)}
-            disabled={!observacionesValidas || pending}
-            className="btn-primary disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            Revisar y emitir
-          </button>
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => setConfirmar(true)}
+              disabled={!observacionesValidas || pending}
+              className="btn-primary disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Revisar y emitir
+            </button>
+            {!observacionesValidas && (
+              <p className="text-xs text-warn">
+                Para habilitar la emisión: la resolución «{resolucion}» exige al
+                menos una observación. Escríbela en el recuadro de arriba (o
+                genera el borrador con IA).
+              </p>
+            )}
+          </div>
         ) : (
           <div className="space-y-4">
             <div className="rounded-md border border-warn/30 bg-warn-soft/40 p-4 text-sm">

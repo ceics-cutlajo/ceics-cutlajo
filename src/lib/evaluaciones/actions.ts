@@ -158,6 +158,29 @@ export async function registrarEvaluacionAction(
   const ajustadoPorEvaluador =
     parsed.data.votoFinal != null && parsed.data.votoFinal !== votoSugerido;
 
+  // Un voto que afirma que existen observaciones/deficiencias debe traer
+  // sustento: al menos un bloque señalado como parcial/no_cumple, o un
+  // comentario escrito (≥10 caracteres, global o de bloque). Sin sustento, el
+  // acta de dictamen no puede redactar sus observaciones obligatorias y la
+  // emisión se atora (caso protocolo 2026-032).
+  if (votoGlobal === "aprobar_con_observaciones" || votoGlobal === "no_aprobar") {
+    const hayBloqueSenalado = bloques.some(
+      (b) => b.resultado === "parcial" || b.resultado === "no_cumple",
+    );
+    const hayComentario =
+      (comentarioGlobal ?? "").trim().length >= 10 ||
+      bloques.some((b) => (b.comentario ?? "").trim().length >= 10);
+    if (!hayBloqueSenalado && !hayComentario) {
+      return {
+        ok: false,
+        error:
+          votoGlobal === "aprobar_con_observaciones"
+            ? "Tu voto «Aprobar con observaciones» necesita sustento: marca al menos un bloque como 'Parcial' o 'No cumple', o escribe en un comentario cuáles son las observaciones (mínimo 10 caracteres)."
+            : "Tu voto «No aprobar» necesita sustento: marca al menos un bloque como 'Parcial' o 'No cumple', o describe en un comentario las deficiencias que motivan el rechazo (mínimo 10 caracteres).",
+      };
+    }
+  }
+
   const { data: cabecera, error: errCab } = await admin
     .from("evaluaciones")
     .insert({

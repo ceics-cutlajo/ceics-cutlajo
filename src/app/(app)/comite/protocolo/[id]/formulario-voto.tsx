@@ -165,6 +165,29 @@ function FormularioVotoCompleto({
   const [votoFinalManual, setVotoFinalManual] = useState<TipoVoto | null>(null);
   const votoEfectivo: TipoVoto = votoFinalManual ?? votoGlobal;
 
+  // Un voto que afirma observaciones/deficiencias sin ningún bloque señalado
+  // (parcial/no cumple) ni comentario escrito no puede sustentarse en el acta:
+  // el formulario de dictamen exige observaciones y no habría de dónde
+  // redactarlas. Espeja la validación del servidor.
+  const avisoVotoSinSustento = useMemo<string | null>(() => {
+    if (
+      votoEfectivo !== "aprobar_con_observaciones" &&
+      votoEfectivo !== "no_aprobar"
+    ) {
+      return null;
+    }
+    const hayBloqueSenalado = bloquesArray.some(
+      (b) => b.resultado === "parcial" || b.resultado === "no_cumple",
+    );
+    const hayComentario =
+      comentarioGlobal.trim().length >= 10 ||
+      bloquesArray.some((b) => (b.comentario ?? "").length >= 10);
+    if (hayBloqueSenalado || hayComentario) return null;
+    return votoEfectivo === "aprobar_con_observaciones"
+      ? "Tu dictamen «Aprobar con observaciones» necesita sustento: marca al menos un bloque como 'Parcial' o 'No cumple', o escribe cuáles son las observaciones en un comentario (mínimo 10 caracteres)."
+      : "Tu dictamen «No aprobar» necesita sustento: marca al menos un bloque como 'Parcial' o 'No cumple', o describe las deficiencias que motivan el rechazo en un comentario (mínimo 10 caracteres).";
+  }, [votoEfectivo, bloquesArray, comentarioGlobal]);
+
   const erroresValidacion = useMemo(() => {
     const errs: string[] = [];
     for (const cat of CATEGORIAS) {
@@ -206,6 +229,11 @@ function FormularioVotoCompleto({
   function emitir() {
     if (erroresValidacion.length > 0) {
       setError(erroresValidacion[0]);
+      setConfirmando(false);
+      return;
+    }
+    if (avisoVotoSinSustento) {
+      setError(avisoVotoSinSustento);
       setConfirmando(false);
       return;
     }
@@ -280,6 +308,9 @@ function FormularioVotoCompleto({
             criterio como evaluador prevalece.
           </p>
         )}
+        {avisoVotoSinSustento && (
+          <p className="mt-2 text-xs text-warn">{avisoVotoSinSustento}</p>
+        )}
         <p className="mt-2 text-xs text-ink-500">
           La sugerencia se calcula del peor bloque evaluado (no cumple → no
           aprobar; cumple parcialmente → con observaciones). Puedes cambiarla con
@@ -335,6 +366,12 @@ function FormularioVotoCompleto({
         </div>
       )}
 
+      {avisoVotoSinSustento && (
+        <div className="mt-4 rounded-md border border-warn/30 bg-warn-soft px-4 py-3 text-xs text-warn">
+          {avisoVotoSinSustento}
+        </div>
+      )}
+
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-ink-150 pt-5">
         <p className="max-w-md text-xs text-ink-500">
           Tu voto será <strong>inmutable</strong> una vez emitido. Revísalo bien
@@ -344,7 +381,7 @@ function FormularioVotoCompleto({
           <button
             type="button"
             onClick={() => setConfirmando(true)}
-            disabled={erroresValidacion.length > 0}
+            disabled={erroresValidacion.length > 0 || avisoVotoSinSustento != null}
             className="rounded-md bg-[var(--accent)] px-5 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
             Emitir voto
