@@ -12,12 +12,38 @@ const barlow = Barlow({
   variable: "--font-barlow",
 });
 
+const TITULO =
+  "CEICS CUTLAJO · Comité de Ética en Investigación en Ciencias de la Salud";
+const DESCRIPCION =
+  "Plataforma del Comité de Ética en Investigación en Ciencias de la Salud, División Salud, Centro Universitario de Tlajomulco, Universidad de Guadalajara.";
+
 export const metadata: Metadata = {
-  title: "CEICS CUTLAJO · Comité de Ética en Investigación en Ciencias de la Salud",
-  description:
-    "Plataforma del Comité de Ética en Investigación en Ciencias de la Salud, División Salud, Centro Universitario de Tlajomulco, Universidad de Guadalajara.",
+  metadataBase: new URL("https://ceics-cutlajo.com"),
+  title: TITULO,
+  description: DESCRIPCION,
   applicationName: "CEICS CUTLAJO",
   authors: [{ name: "CEICS CUTLAJO" }],
+  openGraph: {
+    type: "website",
+    locale: "es_MX",
+    siteName: "CEICS CUTLAJO",
+    title: TITULO,
+    description: DESCRIPCION,
+    images: [
+      {
+        url: "/og.png",
+        width: 1200,
+        height: 630,
+        alt: "Escudo de la Universidad de Guadalajara y nombre del CEICS CUTLAJO",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: TITULO,
+    description: DESCRIPCION,
+    images: ["/og.png"],
+  },
 };
 
 export const viewport: Viewport = {
