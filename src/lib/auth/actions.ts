@@ -8,6 +8,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { signupSchema, loginSchema, crearContrasenaSchema } from "./schemas";
+import { emailUdgSchema } from "./dominios-udg";
 
 export type ActionResult = { ok: true } | { ok: false; error: string };
 
@@ -104,7 +105,12 @@ export async function signupAction(formData: FormData): Promise<ActionResult> {
     },
   });
   if (errorOtp) {
-    return { ok: false, error: "Error al enviar correo: " + errorOtp.message };
+    const traducido = traducirErrorAuth(errorOtp.message);
+    return {
+      ok: false,
+      error:
+        traducido === errorOtp.message ? "Error al enviar correo: " + traducido : traducido,
+    };
   }
 
   // 4. Avisar a Presidencia del nuevo registro (fail-soft: nunca bloquea el alta)
@@ -179,6 +185,28 @@ export async function crearContrasenaAction(formData: FormData): Promise<ActionR
   redirect("/dashboard");
 }
 
+export async function recuperarContrasenaAction(
+  formData: FormData,
+): Promise<ActionResult> {
+  const parsed = emailUdgSchema.safeParse(formData.get("email"));
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.errors[0]?.message ?? "Correo inválido" };
+  }
+  const email = parsed.data.toLowerCase().trim();
+
+  const supabase = await createClient();
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
+  const { error } = await supabase.auth.resetPasswordForEmail(email, {
+    redirectTo: `${appUrl}/api/auth/callback?next=/crear-contrasena`,
+  });
+  // "User not found" no se revela (evita enumerar cuentas registradas);
+  // cualquier otro error (p. ej. límite de correos) sí se muestra traducido.
+  if (error && !/user not found/i.test(error.message)) {
+    return { ok: false, error: traducirErrorAuth(error.message) };
+  }
+  return { ok: true };
+}
+
 export async function logoutAction() {
   const supabase = await createClient();
   await supabase.auth.signOut();
@@ -186,11 +214,17 @@ export async function logoutAction() {
 }
 
 function traducirErrorAuth(mensaje: string): string {
+  const m = mensaje.toLowerCase();
+  if (m.includes("rate limit")) {
+    return "Se han enviado demasiados correos. Espera un momento (máximo 1 hora) e inténtalo de nuevo.";
+  }
+  if (m.includes("only request this after")) {
+    return "Por seguridad solo se puede solicitar un correo por minuto. Espera un momento e inténtalo de nuevo.";
+  }
   const traducciones: Record<string, string> = {
     "Invalid login credentials": "Correo o contraseña incorrectos.",
     "Email not confirmed": "Tu correo aún no está verificado.",
     "User not found": "No existe una cuenta con ese correo.",
-    "Email rate limit exceeded": "Demasiados intentos, espera unos minutos.",
   };
   return traducciones[mensaje] ?? mensaje;
 }

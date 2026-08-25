@@ -10,7 +10,9 @@ export function LoginForm() {
   const searchParams = useSearchParams();
   const errorUrl = searchParams.get("error");
   const [error, setError] = useState<string | null>(
-    errorUrl === "enlace_invalido" ? "Tu enlace expiró o ya fue usado. Solicita uno nuevo." : null,
+    errorUrl === "enlace_invalido"
+      ? "Tu enlace expiró o ya fue usado. Solicita uno nuevo en «¿Olvidaste tu contraseña?»."
+      : null,
   );
   const [pending, setPending] = useState(false);
 

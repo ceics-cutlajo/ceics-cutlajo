@@ -32,7 +32,12 @@ export default async function VerificaCorreoPage({
           <li>Define una contraseña de al menos 8 caracteres.</li>
         </ol>
         <p className="mt-2 text-xs">
-          ¿No llegó? Revisa la carpeta de spam. Si nada, vuelve a registrarte en 5 minutos.
+          ¿No llegó? Revisa la carpeta de spam. Si el enlace falla o expiró, solicita uno
+          nuevo en{" "}
+          <Link href="/recuperar" className="font-medium underline">
+            recuperar contraseña
+          </Link>
+          .
         </p>
       </div>
 
