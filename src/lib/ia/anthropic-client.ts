@@ -77,5 +77,7 @@ export const MAX_TOKENS_PRE_DICTAMEN = 32000;
 // redacción acotada (1 sola llamada), cabe holgada en 60s. El resultado es un
 // borrador editable que el Presidente revisa antes de emitir el acta.
 export const MODELO_RESUMEN_OBSERVACIONES = "claude-haiku-4-5-20251001";
-// 4096 sobra para ~30 observaciones cortas + nota de síntesis.
-export const MAX_TOKENS_RESUMEN_OBSERVACIONES = 4096;
+// 8192: desde que el borrador se respalda con el pre-dictamen (bdf645a) puede
+// llegar a 30 observaciones de hasta 600 caracteres (~5K tokens en español);
+// con 4096 el JSON se truncaría y fallaría el parseo. Es un tope, no un costo.
+export const MAX_TOKENS_RESUMEN_OBSERVACIONES = 8192;

@@ -42,10 +42,10 @@ SOBRE LA RESOLUCIÓN
 FORMATO DE RESPUESTA — OBJETO JSON ÚNICO
 {
   "observaciones": ["<observación 1>", "<observación 2>", ...],
-  "nota_sintesis": "<1-2 frases para el Presidente: cómo construiste el borrador y de qué fuente salió (comentarios de los miembros, pre-dictamen avalado, o ambos), p. ej. cuántos comentarios fusionaste o si no hubo observaciones accionables>"
+  "nota_sintesis": "<1-2 frases para el Presidente, MÁXIMO 400 CARACTERES: de qué fuente salió el borrador (comentarios de los miembros, pre-dictamen avalado, o ambos) y cuántos comentarios fusionaste, o si no hubo observaciones accionables. NO repitas aquí el contenido de las observaciones>"
 }
 
-Sin texto antes ni después del JSON. Sin markdown. Cada observación entre 10 y 600 caracteres. Máximo 30 observaciones. Si no hay nada que el investigador deba atender, devuelve "observaciones": [] y explícalo en "nota_sintesis".`;
+Sin texto antes ni después del JSON. Sin markdown. Cada observación entre 10 y 600 caracteres, en una sola línea (sin saltos de línea, viñetas ni numeración dentro del texto). Máximo 30 observaciones. La "nota_sintesis" es una sola cadena de texto de máximo 400 caracteres (no una lista). Si no hay nada que el investigador deba atender, devuelve "observaciones": [] y explícalo brevemente en "nota_sintesis".`;
 
 export type VozMiembro = {
   /** Nombre para que el modelo entienda el origen; NO debe aparecer en el output. */
