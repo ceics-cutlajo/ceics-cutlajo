@@ -20,64 +20,50 @@ export type VotoMiembro = {
   votadoAt: string | null;
 };
 
-/** Emails (en minúsculas) en conflicto con el protocolo: IP + co-investigadores. */
-async function emailsEnConflicto(protocoloId: string): Promise<Set<string>> {
-  const admin = createAdminClient();
-  const [{ data: prot }, { data: cois }] = await Promise.all([
-    admin
-      .from("protocolos")
-      .select("investigador_principal_id")
-      .eq("id", protocoloId)
-      .maybeSingle(),
-    admin
-      .from("protocolo_co_investigadores")
-      .select("email")
-      .eq("protocolo_id", protocoloId),
-  ]);
-  const set = new Set<string>();
-  if (prot?.investigador_principal_id) {
-    const { data: ip } = await admin
-      .from("usuarios")
-      .select("email")
-      .eq("id", prot.investigador_principal_id)
-      .maybeSingle();
-    if (ip?.email) set.add(ip.email.toLowerCase());
-  }
-  (cois ?? []).forEach((c) => {
-    if (c.email) set.add(c.email.toLowerCase());
-  });
-  return set;
-}
+export type ContextoVotacion = {
+  id: string;
+  ronda_actual: number;
+  estado: string;
+  emailsConflicto: string[];
+};
 
-function ordenarVotos(a: VotoMiembro, b: VotoMiembro): number {
-  if (a.esPresidente !== b.esPresidente) return a.esPresidente ? -1 : 1;
-  return a.apellidoPaterno.localeCompare(b.apellidoPaterno, "es");
-}
+type EvaluacionResumen = {
+  protocolo_id: string;
+  miembro_id: string;
+  ronda: number;
+  voto_global: string;
+  conflicto_interes: boolean;
+  votado_at: string | null;
+};
 
-/**
- * Estado de voto de cada miembro elegible para un protocolo.
- * `miembrosPre` evita re-consultar el padrón cuando se procesan varios protocolos.
+/** Una sola ronda por expediente. La ratificación menor conserva la votación
+ * que la sustenta; una nueva revisión del comité comienza con votos pendientes.
  */
-export async function resumenVotacionProtocolo(
-  protocoloId: string,
-  miembrosPre?: MiembroComite[],
-): Promise<VotoMiembro[]> {
-  const admin = createAdminClient();
-  const [miembros, evalsResp, coiEmails] = await Promise.all([
-    miembrosPre
-      ? Promise.resolve(miembrosPre)
-      : listarMiembrosElegiblesComite(),
-    admin
-      .from("evaluaciones")
-      .select("miembro_id, voto_global, conflicto_interes, votado_at")
-      .eq("protocolo_id", protocoloId),
-    emailsEnConflicto(protocoloId),
-  ]);
-
-  const evalPorMiembro = new Map(
-    (evalsResp.data ?? []).map((e) => [e.miembro_id, e]),
+export function construirResumenVotos(
+  contexto: ContextoVotacion,
+  miembros: MiembroComite[],
+  evaluaciones: EvaluacionResumen[],
+): VotoMiembro[] {
+  const propias = evaluaciones.filter((e) => e.protocolo_id === contexto.id);
+  const rondaActual = contexto.ronda_actual ?? 1;
+  const heredaVotos = [
+    "correcciones_menores",
+    "aprobado",
+    "aprobado_con_observaciones",
+  ].includes(contexto.estado);
+  const ronda =
+    heredaVotos && !propias.some((e) => e.ronda === rondaActual)
+      ? Math.max(
+          0,
+          ...propias.filter((e) => e.ronda <= rondaActual).map((e) => e.ronda),
+        )
+      : rondaActual;
+  const porMiembro = new Map(
+    propias.filter((e) => e.ronda === ronda).map((e) => [e.miembro_id, e]),
   );
-
+  const coi = new Set(
+    contexto.emailsConflicto.map((email) => email.toLowerCase()),
+  );
   return miembros
     .map((m): VotoMiembro => {
       const base = {
@@ -86,27 +72,157 @@ export async function resumenVotacionProtocolo(
         apellidoPaterno: m.apellidoPaterno,
         esPresidente: m.esPresidente,
       };
-      const ev = evalPorMiembro.get(m.id);
-      if (ev) {
-        if (ev.conflicto_interes) {
-          return { ...base, estado: "conflicto", voto: null, votadoAt: ev.votado_at };
-        }
-        return {
-          ...base,
-          estado: "voto",
-          voto: ev.voto_global as TipoVoto,
-          votadoAt: ev.votado_at,
-        };
-      }
-      const enCOI = coiEmails.has(m.email.toLowerCase());
+      const ev = porMiembro.get(m.id);
+      if (ev)
+        return ev.conflicto_interes
+          ? { ...base, estado: "conflicto", voto: null, votadoAt: ev.votado_at }
+          : {
+              ...base,
+              estado: "voto",
+              voto: ev.voto_global as TipoVoto,
+              votadoAt: ev.votado_at,
+            };
       return {
         ...base,
-        estado: enCOI ? "conflicto" : "pendiente",
+        estado: coi.has(m.email.toLowerCase()) ? "conflicto" : "pendiente",
         voto: null,
         votadoAt: null,
       };
     })
-    .sort(ordenarVotos);
+    .sort((a, b) =>
+      a.esPresidente !== b.esPresidente
+        ? a.esPresidente
+          ? -1
+          : 1
+        : a.apellidoPaterno.localeCompare(b.apellidoPaterno, "es"),
+    );
+}
+
+/** Carga acotada por lotes, nunca una tanda de peticiones por expediente.
+ * Los llamadores privados deben autorizar el acceso antes de proporcionar IDs.
+ * contextoPre reutiliza los IP/coautores/rondas que ya cargó la bandeja o detalle.
+ */
+export async function resumenVotacionProtocolos(
+  protocoloIds: string[],
+  miembrosPre?: MiembroComite[],
+  contextoPre?: ContextoVotacion[],
+): Promise<Map<string, VotoMiembro[]>> {
+  const ids = [...new Set(protocoloIds)];
+  if (!ids.length) return new Map();
+  const admin = createAdminClient();
+  const miembros = miembrosPre ?? (await listarMiembrosElegiblesComite());
+  const resultado = new Map<string, VotoMiembro[]>();
+  for (let inicio = 0; inicio < ids.length; inicio += 100) {
+    const lote = ids.slice(inicio, inicio + 100);
+    let contextos = contextoPre?.filter((p) => lote.includes(p.id));
+    const leerEvaluaciones = async () => {
+      const todas: EvaluacionResumen[] = [];
+      for (let offset = 0; ; offset += 1000) {
+        const { data, error } = await admin
+          .from("evaluaciones")
+          .select(
+            "id, protocolo_id, miembro_id, ronda, voto_global, conflicto_interes, votado_at",
+          )
+          .in("protocolo_id", lote)
+          .order("id")
+          .range(offset, offset + 999);
+        if (error) throw new Error("No se pudo cargar la votación del comité.");
+        todas.push(...((data ?? []) as EvaluacionResumen[]));
+        if (!data || data.length < 1000) return todas;
+      }
+    };
+    const leerContextos = async (): Promise<ContextoVotacion[]> => {
+      if (contextos?.length === lote.length) return contextos;
+      const leerCoautores = async () => {
+        const todos: { protocolo_id: string; email: string | null }[] = [];
+        for (let offset = 0; ; offset += 1000) {
+          const { data, error } = await admin
+            .from("protocolo_co_investigadores")
+            .select("id, protocolo_id, email")
+            .in("protocolo_id", lote)
+            .order("id")
+            .range(offset, offset + 999);
+          if (error)
+            throw new Error("No se pudieron verificar los co-investigadores.");
+          todos.push(...(data ?? []));
+          if (!data || data.length < 1000) return todos;
+        }
+      };
+      const [{ data: prots, error: errorProts }, cois] = await Promise.all([
+        admin
+          .from("protocolos")
+          .select("id, investigador_principal_id, ronda_actual, estado")
+          .in("id", lote),
+        leerCoautores(),
+      ]);
+      if (errorProts)
+        throw new Error("No se pudo cargar el contexto de votación.");
+      const ipIds = [
+        ...new Set((prots ?? []).map((p) => p.investigador_principal_id)),
+      ];
+      const { data: ips, error } = ipIds.length
+        ? await admin.from("usuarios").select("id, email").in("id", ipIds)
+        : { data: [], error: null };
+      if (error)
+        throw new Error("No se pudieron verificar los investigadores.");
+      const ipEmail = new Map(
+        (ips ?? []).map((u) => [u.id, u.email as string]),
+      );
+      const coEmails = new Map<string, string[]>();
+      for (const c of cois ?? [])
+        if (c.email)
+          coEmails.set(c.protocolo_id, [
+            ...(coEmails.get(c.protocolo_id) ?? []),
+            c.email,
+          ]);
+      return (prots ?? []).map((p) => ({
+        id: p.id,
+        ronda_actual: p.ronda_actual ?? 1,
+        estado: p.estado,
+        emailsConflicto: [
+          ipEmail.get(p.investigador_principal_id),
+          ...(coEmails.get(p.id) ?? []),
+        ].filter((v): v is string => !!v),
+      }));
+    };
+    const [evaluaciones, contextosLeidos] = await Promise.all([
+      leerEvaluaciones(),
+      leerContextos(),
+    ]);
+    contextos = contextosLeidos;
+    const porProtocolo = new Map<string, EvaluacionResumen[]>();
+    for (const e of evaluaciones) {
+      const lista = porProtocolo.get(e.protocolo_id) ?? [];
+      lista.push(e);
+      porProtocolo.set(e.protocolo_id, lista);
+    }
+    for (const contexto of contextos)
+      resultado.set(
+        contexto.id,
+        construirResumenVotos(
+          contexto,
+          miembros,
+          porProtocolo.get(contexto.id) ?? [],
+        ),
+      );
+  }
+  return resultado;
+}
+
+export async function resumenVotacionProtocolo(
+  protocoloId: string,
+  miembrosPre?: MiembroComite[],
+  contextoPre?: ContextoVotacion,
+): Promise<VotoMiembro[]> {
+  return (
+    (
+      await resumenVotacionProtocolos(
+        [protocoloId],
+        miembrosPre,
+        contextoPre ? [contextoPre] : undefined,
+      )
+    ).get(protocoloId) ?? []
+  );
 }
 
 export type ProtocoloVotacionPublico = {
@@ -129,7 +245,9 @@ const ESTADOS_CON_VOTACION = [
 ] as const;
 
 /** Votación de todos los protocolos sometidos a revisión (vista pública). */
-export async function listarVotacionPublica(): Promise<ProtocoloVotacionPublico[]> {
+export async function listarVotacionPublica(): Promise<
+  ProtocoloVotacionPublico[]
+> {
   const admin = createAdminClient();
   const { data: prots } = await admin
     .from("protocolos")
@@ -140,14 +258,16 @@ export async function listarVotacionPublica(): Promise<ProtocoloVotacionPublico[
   if (!prots || prots.length === 0) return [];
 
   const miembros = await listarMiembrosElegiblesComite();
-  return Promise.all(
-    prots.map(async (p) => ({
-      id: p.id,
-      clave: p.clave,
-      titulo: p.titulo,
-      estado: p.estado,
-      submittedAt: p.submitted_at,
-      votos: await resumenVotacionProtocolo(p.id, miembros),
-    })),
+  const votos = await resumenVotacionProtocolos(
+    prots.map((p) => p.id),
+    miembros,
   );
+  return prots.map((p) => ({
+    id: p.id,
+    clave: p.clave,
+    titulo: p.titulo,
+    estado: p.estado,
+    submittedAt: p.submitted_at,
+    votos: votos.get(p.id) ?? [],
+  }));
 }

@@ -16,9 +16,11 @@ import Image from "next/image";
  */
 export function Logo({
   variant = "dark",
+  href = "/dashboard",
   size = "default",
 }: {
   variant?: "dark" | "light";
+  href?: string;
   size?: "default" | "lg";
 }) {
   // Usamos siempre el logo a color: los degradados característicos CUTLAJO
@@ -33,7 +35,7 @@ export function Logo({
   const logoH = size === "lg" ? 64 : 46;
 
   return (
-    <Link href="/dashboard" className="flex flex-col gap-2 no-underline">
+    <Link href={href} className="flex flex-col gap-2 no-underline">
       <Image
         src={src}
         alt="Logo CUTLAJO — Centro Universitario de Tlajomulco"

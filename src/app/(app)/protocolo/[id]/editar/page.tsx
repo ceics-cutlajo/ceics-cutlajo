@@ -11,7 +11,7 @@ export default async function EditarProtocoloPage({
 }) {
   const { id } = await params;
   const { aviso } = await searchParams;
-  const datos = await obtenerProtocolo(id);
+  const datos = await obtenerProtocolo(id, { incluirEventos: false });
   if (!datos) notFound();
 
   if (!datos.esPropietario) redirect(`/protocolo/${id}`);

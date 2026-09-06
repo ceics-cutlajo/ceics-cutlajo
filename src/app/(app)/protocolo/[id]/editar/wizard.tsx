@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   ETIQUETAS_AREA,
@@ -58,7 +58,14 @@ export function ProtocoloWizard({
   aviso,
 }: WizardProps) {
   const router = useRouter();
-  const [paso, setPaso] = useState<Paso>(1);
+  const searchParams = useSearchParams();
+  const pasoUrl = Number(searchParams.get("paso") ?? 1);
+  const paso: Paso = [1, 2, 3, 4, 5].includes(pasoUrl) ? pasoUrl as Paso : 1;
+  function setPaso(siguiente: Paso) {
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("paso", String(siguiente));
+    window.history.replaceState(null, "", `?${params.toString()}`);
+  }
   const [mensaje, setMensaje] = useState<{ tipo: "ok" | "error" | "info"; texto: string } | null>(
     null,
   );
@@ -84,10 +91,6 @@ export function ProtocoloWizard({
       });
     }
   }, [aviso]);
-
-  function refrescar() {
-    router.refresh();
-  }
 
   function notificar(tipo: "ok" | "error" | "info", texto: string) {
     setMensaje({ tipo, texto });
@@ -140,7 +143,7 @@ export function ProtocoloWizard({
       )}
 
       <div className="card p-8">
-        {paso === 1 && (
+        <div hidden={paso !== 1}>
           <PasoDatosBasicos
             protocolo={protocolo}
             camposIA={camposIA}
@@ -150,7 +153,6 @@ export function ProtocoloWizard({
                 const res = await guardarDatosBasicosAction(protocolo.id, payload);
                 if (res.ok) {
                   notificar("ok", "Datos guardados ✓");
-                  refrescar();
                   setPaso(2);
                 } else {
                   notificar("error", res.error);
@@ -158,9 +160,9 @@ export function ProtocoloWizard({
               });
             }}
           />
-        )}
+        </div>
 
-        {paso === 2 && (
+        <div hidden={paso !== 2}>
           <PasoDatosClinicos
             protocolo={protocolo}
             camposIA={camposIA}
@@ -170,7 +172,6 @@ export function ProtocoloWizard({
                 const res = await guardarDatosClinicosAction(protocolo.id, payload);
                 if (res.ok) {
                   notificar("ok", "Detalles clínicos guardados ✓");
-                  refrescar();
                   setPaso(3);
                 } else {
                   notificar("error", res.error);
@@ -178,7 +179,7 @@ export function ProtocoloWizard({
               });
             }}
           />
-        )}
+        </div>
 
         {paso === 3 && (
           <PasoCoInvestigadores
@@ -189,7 +190,6 @@ export function ProtocoloWizard({
                 const res = await agregarCoInvestigadorAction(protocolo.id, payload);
                 if (res.ok) {
                   notificar("ok", "Co-investigador agregado");
-                  refrescar();
                 } else {
                   notificar("error", res.error);
                 }
@@ -200,7 +200,6 @@ export function ProtocoloWizard({
                 const res = await eliminarCoInvestigadorAction(protocolo.id, coInvId);
                 if (res.ok) {
                   notificar("ok", "Co-investigador eliminado");
-                  refrescar();
                 } else {
                   notificar("error", res.error);
                 }
@@ -223,7 +222,6 @@ export function ProtocoloWizard({
                 const res = await subirDocumentoAction(protocolo.id, formData);
                 if (res.ok) {
                   notificar("ok", `Documento "${etiqueta || ETIQUETAS_DOCUMENTO[tipo]}" subido`);
-                  refrescar();
                 } else {
                   notificar("error", res.error);
                 }
@@ -234,7 +232,6 @@ export function ProtocoloWizard({
                 const res = await eliminarDocumentoAction(protocolo.id, documentoId);
                 if (res.ok) {
                   notificar("ok", "Documento eliminado");
-                  refrescar();
                 } else {
                   notificar("error", res.error);
                 }

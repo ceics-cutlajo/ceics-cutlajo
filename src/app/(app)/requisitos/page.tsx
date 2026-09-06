@@ -1,3 +1,4 @@
+import Link from "next/link";
 import {
   agruparPorCategoria,
   ETIQUETAS_CATEGORIA,
@@ -164,9 +165,9 @@ export default function RequisitosPage() {
             ))}
             {p.enlaceNormatividad && (
               <p className="mt-3">
-                <a href="/normatividad" className="text-[var(--accent)]">
+                <Link href="/normatividad" className="text-[var(--accent)]">
                   Ver la normatividad aplicable completa →
-                </a>
+                </Link>
               </p>
             )}
           </div>

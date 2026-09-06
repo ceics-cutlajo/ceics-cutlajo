@@ -1,28 +1,24 @@
+import { redirect } from "next/navigation";
+import { obtenerUsuarioActual, esMiembroComite } from "@/lib/auth/usuario-actual";
 import Link from "next/link";
 import { listarBandejaComite } from "@/lib/protocolos/queries";
 import { ETIQUETAS_ESTADO, type EstadoProtocolo } from "@/types/domain";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { SemaforoSometimiento } from "@/components/protocolos/SemaforoSometimiento";
 import {
-  resumenVotacionProtocolo,
+  resumenVotacionProtocolos,
   type VotoMiembro,
 } from "@/lib/evaluaciones/transparencia";
 import { listarMiembrosElegiblesComite } from "@/lib/evaluaciones/queries";
 import { ResumenVotosCompacto } from "@/components/evaluaciones/panel-votacion-comite";
 
 export default async function BandejaComitePage() {
-  const protocolos = await listarBandejaComite();
-
-  // Avance de votación por protocolo (transparencia), reutilizando el padrón.
-  const miembros = await listarMiembrosElegiblesComite();
-  const votosPorProtocolo = new Map(
-    await Promise.all(
-      protocolos.map(
-        async (p) =>
-          [p.id, await resumenVotacionProtocolo(p.id, miembros)] as const,
-      ),
-    ),
-  );
+  const usuario = await obtenerUsuarioActual();
+  if (!esMiembroComite(usuario.roles)) redirect("/dashboard");
+  const [protocolos, miembros] = await Promise.all([
+    listarBandejaComite(), listarMiembrosElegiblesComite(),
+  ]);
+  const votosPorProtocolo = await resumenVotacionProtocolos(protocolos.map(p => p.id), miembros, protocolos);
 
   const pendientes = protocolos.filter((p) => !p.conflictoInteres);
   const conflicto = protocolos.filter((p) => p.conflictoInteres);

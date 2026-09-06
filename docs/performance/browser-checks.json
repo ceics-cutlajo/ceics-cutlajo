@@ -1,0 +1,20 @@
+{
+  "environment": "127.0.0.1 only, synthetic data",
+  "checks": {
+    "filters_and_browser_back_no_backend_calls": true,
+    "wizard_steps_no_backend_calls": true,
+    "unsaved_title_and_objective_preserved_between_steps": true,
+    "basic_save_updates_heading_and_preserves_unsaved_objective": true,
+    "calendar_update_closes_modal_and_changes_title": true,
+    "sidebar_loading_indicator_observed": true,
+    "committee_inbox_visual_review": true
+  },
+  "console": {
+    "initial_form_errors": [],
+    "after_chrome_restart": [
+      "A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received (3, login)"
+    ]
+  },
+  "production_mutations": false,
+  "production_deployment": false
+}

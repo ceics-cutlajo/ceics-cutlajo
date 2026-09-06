@@ -8,7 +8,7 @@
  * se puede volver a depender de RLS.
  */
 import { createAdminClient } from "@/lib/supabase/admin";
-import { obtenerUsuarioActual } from "@/lib/auth/usuario-actual";
+import { obtenerUsuarioActual, esMiembroComite } from "@/lib/auth/usuario-actual";
 import type { EstadoProtocolo } from "@/types/domain";
 
 export type ProtocoloResumen = {
@@ -47,6 +47,7 @@ export type ProtocoloCompleto = {
   // Estado de extracción IA
   esperando_extraccion: boolean;
   extraccion_id: string | null;
+  ronda_actual: number;
   numero_oficio: string | null;
   created_at: string;
   submitted_at: string | null;
@@ -113,14 +114,6 @@ export async function listarProtocolos(): Promise<ProtocoloResumen[]> {
   const usuario = await obtenerUsuarioActual();
   const admin = createAdminClient();
 
-  // Obtener el id de la tabla usuarios (no el auth.uid)
-  const { data: perfil } = await admin
-    .from("usuarios")
-    .select("id")
-    .eq("email", usuario.email)
-    .single();
-  if (!perfil) return [];
-
   const esComite = usuario.roles.some((r) =>
     ["presidente", "comite_vocal", "comite_secretario", "admin_sistema"].includes(r),
   );
@@ -133,10 +126,10 @@ export async function listarProtocolos(): Promise<ProtocoloResumen[]> {
   if (esComite) {
     // Comité ve todo lo enviado + sus propios borradores
     query = query.or(
-      `investigador_principal_id.eq.${perfil.id},estado.neq.borrador`,
+      `investigador_principal_id.eq.${usuario.usuarioId},estado.neq.borrador`,
     );
   } else {
-    query = query.eq("investigador_principal_id", perfil.id);
+    query = query.eq("investigador_principal_id", usuario.usuarioId);
   }
 
   const { data, error } = await query;
@@ -149,6 +142,7 @@ export async function listarProtocolos(): Promise<ProtocoloResumen[]> {
 
 export async function obtenerProtocolo(
   protocoloId: string,
+  opciones: { incluirEventos?: boolean; incluirExtraccion?: boolean } = {},
 ): Promise<{
   protocolo: ProtocoloCompleto;
   coInvestigadores: CoInvestigadorRow[];
@@ -160,13 +154,6 @@ export async function obtenerProtocolo(
   const usuario = await obtenerUsuarioActual();
   const admin = createAdminClient();
 
-  const { data: perfil } = await admin
-    .from("usuarios")
-    .select("id")
-    .eq("email", usuario.email)
-    .single();
-  if (!perfil) return null;
-
   const { data: protocolo, error } = await admin
     .from("protocolos")
     .select("*")
@@ -174,7 +161,7 @@ export async function obtenerProtocolo(
     .single();
   if (error || !protocolo) return null;
 
-  const esPropietario = protocolo.investigador_principal_id === perfil.id;
+  const esPropietario = protocolo.investigador_principal_id === usuario.usuarioId;
   const esComite = usuario.roles.some((r) =>
     ["presidente", "comite_vocal", "comite_secretario", "admin_sistema"].includes(r),
   );
@@ -195,13 +182,13 @@ export async function obtenerProtocolo(
       .eq("protocolo_id", protocoloId)
       .order("ronda", { ascending: false })
       .order("uploaded_at", { ascending: false }),
-    admin
+    opciones.incluirEventos === false ? Promise.resolve({ data: [] }) : admin
       .from("protocolo_eventos")
       .select("id, tipo, descripcion, created_at, datos")
       .eq("protocolo_id", protocoloId)
       .order("created_at", { ascending: false })
       .limit(50),
-    protocolo.extraccion_id
+    opciones.incluirExtraccion !== false && protocolo.extraccion_id
       ? admin
           .from("extracciones_ia")
           .select("resultado_json")
@@ -311,17 +298,20 @@ export type ProtocoloBandeja = ProtocoloResumen & {
   ip_nombre: string;
   conflictoInteres: boolean;
   solicita_dispensa_consentimiento: boolean;
+  ronda_actual: number;
+  emailsConflicto: string[];
 };
 
 export async function listarBandejaComite(): Promise<ProtocoloBandeja[]> {
   const usuario = await obtenerUsuarioActual();
+  if (!esMiembroComite(usuario.roles)) return [];
   const admin = createAdminClient();
   const emailUsuario = usuario.email.toLowerCase();
 
   const { data: prots } = await admin
     .from("protocolos")
     .select(
-      "id, clave, titulo, resumen, estado, created_at, submitted_at, numero_oficio, investigador_principal_id, solicita_dispensa_consentimiento",
+      "id, clave, titulo, resumen, estado, created_at, submitted_at, numero_oficio, investigador_principal_id, solicita_dispensa_consentimiento, ronda_actual",
     )
     .in("estado", [
       "en_evaluacion_ia",
@@ -336,16 +326,34 @@ export async function listarBandejaComite(): Promise<ProtocoloBandeja[]> {
   const ipIds = Array.from(new Set(prots.map((p) => p.investigador_principal_id)));
   const protocoloIds = prots.map((p) => p.id);
 
-  const [ipsResult, coInvsResult] = await Promise.all([
+  // Este contexto se reutiliza para la votación: no truncar conflictos al
+  // alcanzar el límite de filas de PostgREST ni tratarlos como ausentes si falla.
+  const leerCoInvestigadores = async () => {
+    const todos: { protocolo_id: string; email: string | null }[] = [];
+    for (let inicio = 0; inicio < protocoloIds.length; inicio += 100) {
+      const lote = protocoloIds.slice(inicio, inicio + 100);
+      for (let offset = 0; ; offset += 1000) {
+        const { data, error } = await admin
+          .from("protocolo_co_investigadores")
+          .select("id, protocolo_id, email")
+          .in("protocolo_id", lote)
+          .order("id")
+          .range(offset, offset + 999);
+        if (error) throw new Error("No se pudieron verificar los co-investigadores.");
+        todos.push(...(data ?? []));
+        if (!data || data.length < 1000) break;
+      }
+    }
+    return todos;
+  };
+  const [ipsResult, coInvs] = await Promise.all([
     admin
       .from("usuarios")
       .select("id, nombre, apellido_paterno, apellido_materno, email")
       .in("id", ipIds),
-    admin
-      .from("protocolo_co_investigadores")
-      .select("protocolo_id, email")
-      .in("protocolo_id", protocoloIds),
+    leerCoInvestigadores(),
   ]);
+  if (ipsResult.error) throw new Error("No se pudieron verificar los investigadores.");
 
   const ipPorId = new Map<
     string,
@@ -354,7 +362,7 @@ export async function listarBandejaComite(): Promise<ProtocoloBandeja[]> {
   (ipsResult.data ?? []).forEach((u) => ipPorId.set(u.id, u));
 
   const emailsPorProtocolo = new Map<string, Set<string>>();
-  (coInvsResult.data ?? []).forEach((c) => {
+  coInvs.forEach((c) => {
     if (!c.email) return;
     const set = emailsPorProtocolo.get(c.protocolo_id) ?? new Set<string>();
     set.add(c.email.toLowerCase());
@@ -382,6 +390,8 @@ export async function listarBandejaComite(): Promise<ProtocoloBandeja[]> {
         : "—",
       conflictoInteres,
       solicita_dispensa_consentimiento: p.solicita_dispensa_consentimiento ?? false,
+      ronda_actual: p.ronda_actual ?? 1,
+      emailsConflicto: [...(ipEmail ? [ipEmail] : []), ...emailsCoInv],
     };
   });
 }

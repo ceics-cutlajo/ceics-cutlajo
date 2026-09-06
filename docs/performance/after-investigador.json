@@ -1,0 +1,91 @@
+{
+  "role": "investigador",
+  "fixtureRttMs": 40,
+  "report": [
+    {
+      "path": "/dashboard",
+      "cold": {
+        "ttfbMs": 138,
+        "totalMs": 186,
+        "bytes": 79200,
+        "calls": 4,
+        "auth": 2
+      },
+      "warm": {
+        "ttfbMs": 137,
+        "totalMs": 191,
+        "bytes": 79200,
+        "calls": 4,
+        "auth": 2
+      }
+    },
+    {
+      "path": "/protocolo/00000000-0000-4000-8000-000000001029/editar",
+      "cold": {
+        "ttfbMs": 159,
+        "totalMs": 257,
+        "bytes": 36820,
+        "calls": 7,
+        "auth": 2
+      },
+      "warm": {
+        "ttfbMs": 130,
+        "totalMs": 218,
+        "bytes": 36820,
+        "calls": 7,
+        "auth": 2
+      }
+    },
+    {
+      "path": "/comite/calendario",
+      "cold": {
+        "ttfbMs": 144,
+        "totalMs": 186,
+        "bytes": 35812,
+        "calls": 4,
+        "auth": 2
+      },
+      "warm": {
+        "ttfbMs": 144,
+        "totalMs": 188,
+        "bytes": 35812,
+        "calls": 4,
+        "auth": 2
+      }
+    },
+    {
+      "path": "/normatividad",
+      "cold": {
+        "ttfbMs": 146,
+        "totalMs": 151,
+        "bytes": 59085,
+        "calls": 3,
+        "auth": 2
+      },
+      "warm": {
+        "ttfbMs": 150,
+        "totalMs": 155,
+        "bytes": 59085,
+        "calls": 3,
+        "auth": 2
+      }
+    },
+    {
+      "path": "/requisitos",
+      "cold": {
+        "ttfbMs": 171,
+        "totalMs": 197,
+        "bytes": 440212,
+        "calls": 3,
+        "auth": 2
+      },
+      "warm": {
+        "ttfbMs": 153,
+        "totalMs": 172,
+        "bytes": 440212,
+        "calls": 3,
+        "auth": 2
+      }
+    }
+  ]
+}

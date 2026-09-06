@@ -1,0 +1,142 @@
+{
+  "role": "presidente",
+  "fixtureRttMs": 40,
+  "report": [
+    {
+      "path": "/presidencia",
+      "cold": {
+        "ttfbMs": 380,
+        "totalMs": 384,
+        "bytes": 100765,
+        "calls": 12,
+        "auth": 2
+      },
+      "warm": {
+        "ttfbMs": 285,
+        "totalMs": 291,
+        "bytes": 100765,
+        "calls": 12,
+        "auth": 2
+      }
+    },
+    {
+      "path": "/comite/bandeja",
+      "cold": {
+        "ttfbMs": 435,
+        "totalMs": 438,
+        "bytes": 88634,
+        "calls": 69,
+        "auth": 2
+      },
+      "warm": {
+        "ttfbMs": 433,
+        "totalMs": 437,
+        "bytes": 88634,
+        "calls": 69,
+        "auth": 2
+      }
+    },
+    {
+      "path": "/comite/protocolo/00000000-0000-4000-8000-000000001000",
+      "cold": {
+        "ttfbMs": 918,
+        "totalMs": 921,
+        "bytes": 48904,
+        "calls": 25,
+        "auth": 2
+      },
+      "warm": {
+        "ttfbMs": 895,
+        "totalMs": 900,
+        "bytes": 48904,
+        "calls": 25,
+        "auth": 2
+      }
+    },
+    {
+      "path": "/presidencia/actas",
+      "cold": {
+        "ttfbMs": 235,
+        "totalMs": 239,
+        "bytes": 22994,
+        "calls": 5,
+        "auth": 2
+      },
+      "warm": {
+        "ttfbMs": 232,
+        "totalMs": 235,
+        "bytes": 22994,
+        "calls": 5,
+        "auth": 2
+      }
+    },
+    {
+      "path": "/comite/calendario",
+      "cold": {
+        "ttfbMs": 241,
+        "totalMs": 244,
+        "bytes": 36446,
+        "calls": 5,
+        "auth": 2
+      },
+      "warm": {
+        "ttfbMs": 229,
+        "totalMs": 230,
+        "bytes": 36446,
+        "calls": 5,
+        "auth": 2
+      }
+    },
+    {
+      "path": "/normatividad",
+      "cold": {
+        "ttfbMs": 202,
+        "totalMs": 205,
+        "bytes": 56373,
+        "calls": 4,
+        "auth": 2
+      },
+      "warm": {
+        "ttfbMs": 181,
+        "totalMs": 184,
+        "bytes": 56373,
+        "calls": 4,
+        "auth": 2
+      }
+    },
+    {
+      "path": "/requisitos",
+      "cold": {
+        "ttfbMs": 216,
+        "totalMs": 234,
+        "bytes": 437241,
+        "calls": 4,
+        "auth": 2
+      },
+      "warm": {
+        "ttfbMs": 197,
+        "totalMs": 215,
+        "bytes": 437241,
+        "calls": 4,
+        "auth": 2
+      }
+    },
+    {
+      "path": "/transparencia",
+      "cold": {
+        "ttfbMs": 275,
+        "totalMs": 280,
+        "bytes": 131646,
+        "calls": 91,
+        "auth": 1
+      },
+      "warm": {
+        "ttfbMs": 252,
+        "totalMs": 258,
+        "bytes": 131646,
+        "calls": 91,
+        "auth": 1
+      }
+    }
+  ]
+}

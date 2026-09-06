@@ -4,6 +4,7 @@
  * Usa `createAdminClient()` y filtra propiedad en código, igual que el resto
  * del proyecto (ADR-010 pendiente: desalineamiento auth.uid() ↔ usuarios.id).
  */
+import { cache } from "react";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Categoria } from "@/lib/checklist";
 import type {
@@ -31,7 +32,7 @@ export type MiembroComite = {
  * Lista los miembros del comité con derecho a voto.
  * Excluye `admin_sistema` (rol técnico, no clínico).
  */
-export async function listarMiembrosElegiblesComite(): Promise<MiembroComite[]> {
+export const listarMiembrosElegiblesComite = cache(async (): Promise<MiembroComite[]> => {
   const admin = createAdminClient();
   const { data, error } = await admin
     .from("usuario_roles")
@@ -63,7 +64,7 @@ export async function listarMiembrosElegiblesComite(): Promise<MiembroComite[]> 
     });
   }
   return Array.from(porId.values());
-}
+});
 
 /** Devuelve el Presidente vigente del comité, o null si no se ha designado. */
 export async function obtenerPresidente(): Promise<MiembroComite | null> {

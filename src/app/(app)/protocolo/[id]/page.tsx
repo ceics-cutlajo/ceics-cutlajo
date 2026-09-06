@@ -28,20 +28,21 @@ export default async function VerProtocoloPage({
 }) {
   const { id } = await params;
   const { enviado } = await searchParams;
-  const datos = await obtenerProtocolo(id);
+  const datos = await obtenerProtocolo(id, { incluirExtraccion: false });
   if (!datos) notFound();
 
   const { protocolo, coInvestigadores, documentos, eventos, esPropietario } = datos;
 
   // Datos auxiliares para el timeline (en paralelo con las URLs firmadas)
   const admin = createAdminClient();
-  const [versionMaxPreInforme, ipUsuario] = await Promise.all([
+  const [versionMaxPreInforme, ipUsuario, acta] = await Promise.all([
     obtenerVersionMaxPreInforme(id),
     admin
       .from("usuarios")
-      .select("nombre, apellido_paterno, apellido_materno")
+      .select("nombre, apellido_paterno, apellido_materno, email")
       .eq("id", protocolo.investigador_principal_id)
       .single(),
+    obtenerActaPorProtocolo(id),
   ]);
   // La firma de cada documento se genera al dar clic (ruta /api/documentos/[id]),
   // no aquí, para que el enlace no caduque mientras se ve el expediente.
@@ -67,14 +68,16 @@ export default async function VerProtocoloPage({
       protocolo.estado === "aprobado_con_observaciones");
 
   // Acta (si ya fue emitida)
-  const acta = await obtenerActaPorProtocolo(id);
   // Enlaces del acta: se firman al dar clic (ruta /api/actas/[id]), no aquí,
   // para que nunca caduquen mientras se ve el expediente.
   const actaDocxUrl = acta?.docx_storage_path ? `/api/actas/${acta.id}?f=docx` : null;
   const actaPdfUrl = acta?.pdf_storage_path ? `/api/actas/${acta.id}?f=pdf` : null;
 
   // Votación del comité sobre este protocolo (transparencia).
-  const votosComite = await resumenVotacionProtocolo(id);
+  const votosComite = await resumenVotacionProtocolo(id, undefined, {
+    id, ronda_actual: protocolo.ronda_actual ?? 1, estado: protocolo.estado,
+    emailsConflicto: [ipUsuario.data?.email, ...coInvestigadores.map(c => c.email)].filter((v): v is string => !!v),
+  });
 
   return (
     <div className="space-y-6">

@@ -1,7 +1,6 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import {
   CalendarPlus,
   ChevronLeft,
@@ -48,7 +47,6 @@ export function CalendarioReuniones({
   esComite,
   puedeEditar,
 }: Props) {
-  const router = useRouter();
   const [pending, startTransition] = useTransition();
 
   // Mes inicial: el de la próxima sesión futura, o el mes de hoy.
@@ -234,7 +232,6 @@ export function CalendarioReuniones({
               const r = await eliminarSesion(seleccion.id);
               if (r.ok) {
                 setSeleccionId(null);
-                router.refresh();
               } else {
                 alert(r.error);
               }
@@ -259,7 +256,6 @@ export function CalendarioReuniones({
                   : await crearSesion(input);
               if (r.ok) {
                 setModal(null);
-                router.refresh();
               } else {
                 alert(r.error);
               }

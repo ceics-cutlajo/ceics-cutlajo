@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { LayoutDashboard, Upload, BookOpen, Inbox, Users, FileText, CalendarDays, ClipboardCheck, LogOut } from "lucide-react";
+import { NavigationStatus } from "./navigation-status";
 import { Logo } from "./Logo";
 import type { RolSistema } from "@/types/domain";
 import { logoutAction } from "@/lib/auth/actions";
@@ -73,7 +74,7 @@ export function Sidebar({
 
   return (
     <aside className="sticky top-0 flex h-screen w-[260px] flex-col gap-6 overflow-y-auto bg-side-bg p-5 text-side-fg">
-      <Logo variant="dark" />
+      <Logo variant="dark" href={items[0]?.href ?? "/dashboard"} />
 
       <div>
         <div className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-side-muted">
@@ -81,12 +82,13 @@ export function Sidebar({
         </div>
         <nav className="flex flex-col gap-1">
           {items.map((item) => {
-            const active = pathname === item.href || pathname.startsWith(item.href + "/");
+            const active = pathname === item.href || (pathname.startsWith(item.href + "/") && !items.some(other => other.href !== item.href && (pathname === other.href || pathname.startsWith(other.href + "/"))));
             const Icon = item.icon;
             return (
               <Link
                 key={item.href}
                 href={item.href}
+                aria-current={active ? "page" : undefined}
                 className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
                   active
                     ? "bg-side-active text-white"
@@ -95,6 +97,7 @@ export function Sidebar({
               >
                 <Icon size={16} />
                 <span>{item.label}</span>
+                <NavigationStatus />
                 {item.count != null && (
                   <span className="ml-auto rounded-full bg-[var(--accent)] px-2 py-0.5 text-[10px] font-semibold text-white">
                     {item.count}

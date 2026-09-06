@@ -1,6 +1,7 @@
 /**
  * Helper server-side para obtener el usuario actual con su perfil y roles.
  */
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -8,6 +9,8 @@ import type { RolSistema } from "@/types/domain";
 
 export type UsuarioActual = {
   authId: string;
+  /** PK de usuarios; distinta de auth.users.id (ADR-011). */
+  usuarioId: string;
   email: string;
   nombre: string;
   apellido_paterno: string;
@@ -20,7 +23,8 @@ export type UsuarioActual = {
   rolPrincipal: RolSistema;
 };
 
-export async function obtenerUsuarioActual(): Promise<UsuarioActual> {
+// Solo se comparte durante el render del request; nunca entre usuarios/peticiones.
+export const obtenerUsuarioActual = cache(async (): Promise<UsuarioActual> => {
   const supabase = await createClient();
   const {
     data: { user },
@@ -30,7 +34,9 @@ export async function obtenerUsuarioActual(): Promise<UsuarioActual> {
   const admin = createAdminClient();
   const { data: perfil } = await admin
     .from("usuarios")
-    .select("*")
+    .select(
+      "id, email, nombre, apellido_paterno, apellido_materno, codigo_udg, division, departamento, email_verificado, roles:usuario_roles!usuario_roles_usuario_id_fkey(rol)",
+    )
     .eq("email", user.email!)
     .single();
 
@@ -39,16 +45,16 @@ export async function obtenerUsuarioActual(): Promise<UsuarioActual> {
     redirect("/signup");
   }
 
-  const { data: rolesRows } = await admin
-    .from("usuario_roles")
-    .select("rol")
-    .eq("usuario_id", perfil.id);
-
-  const roles = (rolesRows ?? []).map((r) => r.rol) as RolSistema[];
+  // FK explícita: usuario_roles también referencia usuarios por asignado_por.
+  // El join de usuario_id devuelve solo los roles que pertenecen a este perfil.
+  // Los tipos manuales de Database no describen relaciones; el FK se verificó en PostgREST.
+  const rolesRows = (perfil.roles ?? []) as unknown as { rol: RolSistema }[];
+  const roles = rolesRows.map((r) => r.rol);
   const rolPrincipal = elegirRolPrincipal(roles);
 
   return {
     authId: user.id,
+    usuarioId: perfil.id,
     email: perfil.email,
     nombre: perfil.nombre,
     apellido_paterno: perfil.apellido_paterno,
@@ -60,7 +66,7 @@ export async function obtenerUsuarioActual(): Promise<UsuarioActual> {
     roles,
     rolPrincipal,
   };
-}
+});
 
 /** Prioridad: presidente > secretario > vocal > admin > investigador */
 function elegirRolPrincipal(roles: RolSistema[]): RolSistema {
@@ -86,7 +92,12 @@ export function nombreCompletoDe(u: UsuarioActual): string {
 /** ¿El usuario pertenece al comité (presidente, secretario o vocal)? */
 export function esMiembroComite(roles: RolSistema[]): boolean {
   return roles.some((r) =>
-    ["presidente", "comite_secretario", "comite_vocal", "admin_sistema"].includes(r),
+    [
+      "presidente",
+      "comite_secretario",
+      "comite_vocal",
+      "admin_sistema",
+    ].includes(r),
   );
 }
 
