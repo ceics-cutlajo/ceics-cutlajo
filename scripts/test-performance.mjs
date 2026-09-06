@@ -12,6 +12,29 @@ let calls = [];
 let current = users[0];
 let failTable = null;
 
+test("fecha del voto: servidor UTC y navegador en otra zona muestran la misma hora de Jalisco", () => {
+  const previous = process.env.TZ;
+  const outputs = [];
+  try {
+    for (const zone of ["UTC", "America/Mexico_City", "Asia/Tokyo"]) {
+      process.env.TZ = zone;
+      loaded.delete(path.resolve(root, "src/lib/evaluaciones/formato-fecha.ts"));
+      const { formatearFechaVoto } = loadTs("src/lib/evaluaciones/formato-fecha.ts");
+      outputs.push(formatearFechaVoto("2026-06-01T12:00:00Z"));
+    }
+    assert.equal(new Set(outputs).size, 1);
+    assert.match(outputs[0], /6:00/);
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});
+
+test("fecha del voto: un timestamp UTC de madrugada conserva el día anterior en Jalisco", () => {
+  const { formatearFechaVoto } = loadTs("src/lib/evaluaciones/formato-fecha.ts");
+  assert.match(formatearFechaVoto("2026-06-01T03:00:00Z"), /31 de mayo de 2026/);
+});
+
 function admin() {
   return {
     from(table) {

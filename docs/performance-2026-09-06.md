@@ -1,6 +1,6 @@
 # Optimización de navegación CEICS — 6 de septiembre de 2026
 
-Implementación local basada en `4fe4f5d`. No publicada en producción. Se preparó una rama independiente `perf/navegacion-consultas`; el árbol principal conserva el trabajo previo de actas solo PDF (ADR-012).
+Implementación basada en `4fe4f5d`, publicada en producción como `645af2f` el 6 de septiembre de 2026 tras autorización del usuario. Se preparó una rama independiente `perf/navegacion-consultas`; el árbol principal conserva el trabajo previo de actas solo PDF (ADR-012).
 
 ## Cambios implementados
 
@@ -38,7 +38,7 @@ Estas cifras son de un entorno sintético local. La latencia real, las colas de 
 
 ## Verificación y límites
 
-- 16 pruebas automáticas: autorización, separación de IDs, cambios de identidad entre peticiones, lectura ligera y lectura completa, rondas y ratificación, conflictos, errores y límites superiores a 1,000 filas, así como pausas y reintento de correo con temporizadores simulados.
+- 18 pruebas automáticas (incluidas dos de zona horaria): autorización, separación de IDs, cambios de identidad entre peticiones, lectura ligera y lectura completa, rondas y ratificación, conflictos, errores y límites superiores a 1,000 filas, así como pausas y reintento de correo con temporizadores simulados.
 - TypeScript sin errores en la rama aislada y en el árbol integrado con ADR-012. Compilación Next de producción correcta tanto en la rama aislada como en el árbol integrado.
 - Navegador local: filtros y Atrás sin nuevas llamadas; pasos del editor sin nuevas llamadas; título y objetivo conservados al alternar; guardado confirmado actualiza el encabezado y avanza de paso conservando otro campo todavía sin guardar. Revisión visual de la bandeja. Edición de una sesión ficticia del calendario: el modal cierra y el título se actualiza sin refresco adicional. El primer recorrido del formulario tuvo consola vacía; tras reiniciar Chrome aparecieron tres mensajes de canal de un listener en login, sin error de render ni de guardado. Su texto apunta a comunicación de extensiones y no se investigó como parte del rendimiento de la aplicación.
 - Las pruebas HTTP comprueban páginas completas, errores de render y redirecciones inesperadas. El calendario del investigador no incluye PIN ni agenda interna. No sustituyen una prueba de entrega de correo, emisión de actas o funcionamiento de IA en producción.
@@ -79,6 +79,12 @@ BENCH_ROLE=investigador node scripts/performance-benchmark.mjs resultado-investi
 ```
 
 Para repetir la línea base, usar `4fe4f5d` en otro checkout con los mismos dos scripts del simulador/benchmark. Reiniciar el simulador para restaurar datos entre variantes. Las cuentas `.perf@academicos.udg.mx` del simulador son inventadas y cualquier contraseña sirve únicamente en ese servidor local. Nunca iniciar este simulador en una interfaz pública ni usar sus valores como credenciales de despliegue.
+
+## Corrección de renderizado detectada al verificar producción
+
+La apertura directa de un expediente con un voto registrado reveló un fallo de hidratación React #418 preexistente en `ResumenVotoEmitido`: el servidor mostraba la fecha/hora en UTC y el navegador en su zona local. Se reprodujo con datos ficticios y servidor `TZ=UTC`: “12:00 p.m.” del servidor frente a “6:00 a.m.” del navegador. Esto obligaba a regenerar un árbol de interfaz.
+
+El formato del voto ahora fija `America/Mexico_City`, siguiendo la referencia de Jalisco ya usada por el proyecto. Se conserva el timestamp almacenado y no se modifica la acción de votar. Dos pruebas comprueban independencia de la zona del proceso y el cambio de día alrededor de medianoche UTC; la misma apertura directa en desarrollo dejó la consola sin errores. El ajuste se publica como corrección adicional a `645af2f`.
 
 ## Publicación y trabajo condicionado a medición
 

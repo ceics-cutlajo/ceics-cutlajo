@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { CATEGORIAS, ETIQUETAS_CATEGORIA, type Categoria } from "@/lib/checklist";
 import type { PreDictamen } from "@/lib/ia/schema-pre-dictamen";
 import { derivarVotoGlobal } from "@/lib/evaluaciones/derivar-voto-global";
+import { formatearFechaVoto } from "@/lib/evaluaciones/formato-fecha";
 import type {
   ResultadoCumplimiento,
   TipoVoto,
@@ -619,10 +620,7 @@ function ResumenVotoEmitido({
       </div>
       <p className="mt-1 text-sm text-ink-500">
         Emitido el{" "}
-        {new Date(evaluacion.votado_at).toLocaleString("es-MX", {
-          dateStyle: "long",
-          timeStyle: "short",
-        })}{" "}
+        {formatearFechaVoto(evaluacion.votado_at)}{" "}
         · No editable.
       </p>
 
