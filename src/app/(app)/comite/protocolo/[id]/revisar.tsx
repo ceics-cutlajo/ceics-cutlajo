@@ -38,16 +38,30 @@ type Props = {
   protocolo: ProtocoloCompleto;
   coInvestigadores: CoInvestigadorRow[];
   documentos: DocumentoConUrl[];
+  /** Versiones de rondas anteriores ya sustituidas (para comparar). */
+  documentosHistorial?: DocumentoConUrl[];
   ipNombre: string;
   conflictoInteres: boolean;
   esPresidente: boolean;
+  /** Quien mira puede emitir el dictamen cuando la votación cierre. */
+  puedeEmitirDictamen: boolean;
+  /** Ronda en curso; el pre-dictamen que se muestra corresponde a ella. */
+  rondaActual: number;
   evaluacionPrevia: EvaluacionConBloques | null;
   progresoVotacion: { emitidos: number; decisivos: number; total: number };
+  /** Pre-dictamen de la ronda en curso (el único válido para votar). */
   preInforme: PreInforme | null;
+  /**
+   * Pre-dictamen de una ronda anterior, solo como referencia, cuando la ronda
+   * en curso no tiene uno propio ni lo va a generar (p. ej. correcciones
+   * menores ratificadas por Presidencia).
+   */
+  preInformeReferencia?: PreInforme | null;
 };
 
 export function Revisar(props: Props) {
   const router = useRouter();
+  const preMostrado = props.preInforme ?? props.preInformeReferencia ?? null;
   const [generando, setGenerando] = useState(false);
   const [errorGen, setErrorGen] = useState<string | null>(null);
   const dispatchedRef = useRef(false);
@@ -75,7 +89,7 @@ export function Revisar(props: Props) {
         // no es JSON parseable, así que damos un mensaje específico.
         if (r.status === 504) {
           setErrorGen(
-            "La IA tardó más de 60 segundos (límite de Vercel Hobby). Reintentar suele funcionar; si vuelve a fallar, el protocolo es demasiado largo y necesitamos optimizar más el prompt.",
+            "El análisis tardó más de lo permitido y se interrumpió. Reintentar suele funcionar; si vuelve a fallar, avisa a Presidencia para revisar el protocolo.",
           );
           setGenerando(false);
           return;
@@ -204,6 +218,14 @@ export function Revisar(props: Props) {
         <h2 className="text-display-2">
           Documentos ({props.documentos.length})
         </h2>
+        {props.rondaActual > 1 &&
+          props.documentos.some((d) => d.ronda === props.rondaActual) && (
+            <p className="mt-1 text-sm text-ink-500">
+              Los marcados como <strong>Nuevo en ronda {props.rondaActual}</strong>{" "}
+              son las versiones corregidas que envió el investigador; las
+              versiones anteriores se conservan abajo para comparar.
+            </p>
+          )}
         <ul className="mt-4 space-y-2">
           {props.documentos.map((d) => (
             <li
@@ -211,9 +233,23 @@ export function Revisar(props: Props) {
               className="flex items-center justify-between rounded-md border border-ink-150 px-4 py-3 text-sm"
             >
               <div>
-                <div className="font-medium">
-                  {ETIQUETAS_DOCUMENTO[d.tipo_documento_id as TipoDocumento] ??
-                    d.tipo_documento_id}
+                <div className="flex flex-wrap items-center gap-2 font-medium">
+                  {d.tipo_documento_id === "anexo"
+                    ? `Anexo: ${d.etiqueta || "(sin etiqueta)"}`
+                    : ETIQUETAS_DOCUMENTO[d.tipo_documento_id as TipoDocumento] ??
+                      d.tipo_documento_id}
+                  {props.rondaActual > 1 && d.ronda === props.rondaActual && (
+                    <span className="rounded-full bg-good-soft px-2 py-0.5 text-[11px] font-medium text-good">
+                      Nuevo en ronda {d.ronda}
+                    </span>
+                  )}
+                  {d.ronda > props.rondaActual && (
+                    // El investigador ya subió algo para la siguiente ronda,
+                    // pero todavía no envía sus correcciones.
+                    <span className="rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-medium text-warn">
+                      En preparación · aún no enviado
+                    </span>
+                  )}
                 </div>
                 <div className="font-mono text-xs text-ink-500">
                   {d.nombre_original} · {(d.tamano_bytes / 1024 / 1024).toFixed(2)} MB
@@ -224,7 +260,7 @@ export function Revisar(props: Props) {
                   href={d.urlDescarga}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-sm font-medium text-[var(--accent)] hover:underline"
+                  className="text-sm font-medium text-accent hover:underline"
                 >
                   Descargar ↓
                 </a>
@@ -234,43 +270,78 @@ export function Revisar(props: Props) {
             </li>
           ))}
         </ul>
+        {props.documentosHistorial && props.documentosHistorial.length > 0 && (
+          <details className="mt-4 rounded-md border border-ink-150 bg-ink-50 px-4 py-3">
+            <summary className="cursor-pointer text-sm font-medium text-ink-700">
+              Versiones anteriores ({props.documentosHistorial.length})
+            </summary>
+            <ul className="mt-3 space-y-2">
+              {props.documentosHistorial.map((d) => (
+                <li key={d.id} className="flex items-center justify-between gap-3 text-sm">
+                  <span className="min-w-0 text-ink-600">
+                    {ETIQUETAS_DOCUMENTO[d.tipo_documento_id as TipoDocumento] ??
+                      d.tipo_documento_id}{" "}
+                    <span className="text-ink-400">· ronda {d.ronda} ·</span>{" "}
+                    <span className="font-mono text-xs">{d.nombre_original}</span>
+                  </span>
+                  {d.urlDescarga && (
+                    <a
+                      href={d.urlDescarga}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="shrink-0 text-sm font-medium text-accent hover:underline"
+                    >
+                      Descargar ↓
+                    </a>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
       </section>
 
       {/* Pre-dictamen IA */}
       <section className="card p-6">
         <div className="flex items-center justify-between">
           <h2 className="text-display-2">
-            ✨ Pre-dictamen IA
-            {props.preInforme && (
+            Pre-dictamen IA
+            {preMostrado && (
               <span className="ml-2 text-xs font-normal text-ink-500">
-                v{props.preInforme.version} ·{" "}
-                {props.preInforme.modelo_usado ?? "—"}
+                ronda {preMostrado.version} · {preMostrado.modelo_usado ?? "—"}
               </span>
             )}
           </h2>
-          {props.preInforme && (
+          {preMostrado && (
             <span
               className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium ${
-                props.preInforme.cumple_global
+                preMostrado.cumple_global
                   ? "bg-good-soft text-good"
                   : "bg-warn-soft text-warn"
               }`}
             >
-              {props.preInforme.cumple_global
-                ? "Cumple global"
-                : "Requiere atención"}
+              {preMostrado.cumple_global ? "Cumple global" : "Requiere atención"}
             </span>
           )}
         </div>
 
+        {!props.preInforme && props.preInformeReferencia && (
+          <p className="mt-3 text-xs text-ink-500">
+            Este análisis corresponde a la ronda{" "}
+            {props.preInformeReferencia.version}. La ronda en curso (
+            {props.rondaActual}) no tiene pre-dictamen propio.
+          </p>
+        )}
+
         {!props.preInforme && generando && (
           <div className="mt-6 flex flex-col items-center gap-3 py-12 text-center">
-            <div className="h-12 w-12 animate-spin rounded-full border-4 border-ink-200 border-t-[var(--accent)]" />
+            <div className="h-12 w-12 animate-spin rounded-full border-4 border-ink-200 border-t-accent" />
             <p className="text-sm text-ink-700">
               Claude está evaluando el protocolo contra los 100 ítems del checklist normativo…
             </p>
             <p className="text-xs text-ink-500">
-              Tarda 30-60 segundos. La página se refresca sola cuando termine.
+              Puede tardar de 1 a 5 minutos. Puedes dejar esta página abierta: se
+              actualiza sola cuando termine y entonces se abre la votación.
             </p>
           </div>
         )}
@@ -291,13 +362,14 @@ export function Revisar(props: Props) {
           </div>
         )}
 
-        {props.preInforme && (
-          <PreDictamenContenido pre={props.preInforme} />
-        )}
+        {preMostrado && <PreDictamenContenido pre={preMostrado} />}
       </section>
 
       <FormularioVoto
         protocoloId={props.protocoloId}
+        estadoProtocolo={props.protocolo.estado}
+        recomendacionComite={props.protocolo.recomendacion_comite ?? null}
+        puedeEmitirDictamen={props.puedeEmitirDictamen}
         preDictamen={props.preInforme?.contenido ?? null}
         conflictoInteres={props.conflictoInteres}
         esPresidente={props.esPresidente}

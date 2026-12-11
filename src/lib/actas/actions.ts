@@ -182,6 +182,10 @@ export async function emitirDictamenAction(
     actaId: string;
     numeroOficio: string;
     pdfPath: string;
+    /** El correo con el acta al investigador salió (o ya había salido). */
+    correoEnviado: boolean;
+    /** true si el acta ya existía de un intento previo (no se emitió otra). */
+    yaExistia: boolean;
     /** Mensaje no bloqueante para el firmante (p. ej. correo fallido). */
     advertencia?: string;
   }>
@@ -211,7 +215,7 @@ export async function emitirDictamenAction(
   const { data: actaExistente } = await admin
     .from("actas")
     .select(
-      "id, numero_oficio, pdf_storage_path, resolucion, vigencia_meses, fecha_emision, fecha_vencimiento",
+      "id, numero_oficio, pdf_storage_path, resolucion, vigencia_meses, fecha_emision, fecha_vencimiento, enviada_a_investigador_at",
     )
     .eq("protocolo_id", datos.protocoloId)
     .eq("ronda", rondaActual)
@@ -254,6 +258,8 @@ export async function emitirDictamenAction(
         actaId: actaExistente.id,
         numeroOficio: actaExistente.numero_oficio,
         pdfPath: actaExistente.pdf_storage_path ?? "",
+        correoEnviado: actaExistente.enviada_a_investigador_at != null,
+        yaExistia: true,
         advertencia,
       },
     };
@@ -648,6 +654,8 @@ export async function emitirDictamenAction(
       actaId: insertActa.id,
       numeroOficio: numeroOficioStr,
       pdfPath,
+      correoEnviado: !correoFallo && !!base.ip.correo,
+      yaExistia: false,
       advertencia: advertencias.length > 0 ? advertencias.join(" ") : undefined,
     },
   };

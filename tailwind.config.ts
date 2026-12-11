@@ -47,10 +47,16 @@ export default {
           900: "#0e1117",
         },
         // Semánticos
+        // En hex (no var()) para que Tailwind pueda aplicar opacidad:
+        // bg-accent/5, border-accent/30… Mismos valores que --accent en
+        // globals.css.
         accent: {
-          DEFAULT: "var(--accent, #90303a)",
-          deep: "var(--accent-deep, #701d14)",
+          DEFAULT: "#90303a",
+          deep: "#701d14",
         },
+        // Superficies de apoyo (fondos de tabla, bloques citados, zonas de
+        // carga). Antes se usaban sin estar definidas y no se dibujaban.
+        bg: { 1: "#f8f9fb", 2: "#f1f3f6", 3: "#e8ebf0" },
         ok: { DEFAULT: "#1a6b42", soft: "#e7f2ec" },
         // Alias de ok: muchos componentes usan good-*; mismo valor.
         good: { DEFAULT: "#1a6b42", soft: "#e7f2ec" },
@@ -82,6 +88,7 @@ export default {
       fontSize: {
         "display-1": ["2.25rem", { lineHeight: "1.1", letterSpacing: "-0.02em", fontWeight: "700" }],
         "display-2": ["1.5rem", { lineHeight: "1.2", letterSpacing: "-0.01em", fontWeight: "600" }],
+        "display-3": ["1.125rem", { lineHeight: "1.3", letterSpacing: "-0.005em", fontWeight: "600" }],
         eyebrow: ["0.75rem", { lineHeight: "1.4", letterSpacing: "0.08em", fontWeight: "600" }],
       },
       borderRadius: {
@@ -96,13 +103,48 @@ export default {
         md: "0 1px 2px rgba(20,27,46,0.06), 0 0 0 1px rgba(20,27,46,0.05)",
         lg: "0 2px 8px rgba(20,27,46,0.08), 0 0 0 1px rgba(20,27,46,0.05)",
       },
+      // Movimiento sobrio institucional (docs/design.md §8.13): desplazamientos
+      // ≤ 8 px, 150–300 ms, una sola curva. globals.css los anula cuando el
+      // sistema pide reducir movimiento.
+      transitionTimingFunction: {
+        suave: "cubic-bezier(0.2, 0, 0, 1)",
+      },
       animation: {
-        "fade-in": "fadeIn 0.2s ease-out",
-        "slide-up": "slideUp 0.3s ease-out",
+        "fade-in": "fadeIn 200ms cubic-bezier(0.2, 0, 0, 1) both",
+        "fade-in-up": "fadeInUp 300ms cubic-bezier(0.2, 0, 0, 1) both",
+        "scale-in": "scaleIn 200ms cubic-bezier(0.2, 0, 0, 1) both",
+        "grow-x": "growX 600ms cubic-bezier(0.2, 0, 0, 1) both",
+        "toast-in": "toastIn 250ms cubic-bezier(0.2, 0, 0, 1) both",
+        "toast-out": "toastOut 180ms ease-in both",
+        resaltar: "resaltar 1800ms ease-out 1",
       },
       keyframes: {
         fadeIn: { "0%": { opacity: "0" }, "100%": { opacity: "1" } },
-        slideUp: { "0%": { transform: "translateY(10px)", opacity: "0" }, "100%": { transform: "translateY(0)", opacity: "1" } },
+        fadeInUp: {
+          "0%": { opacity: "0", transform: "translateY(6px)" },
+          "100%": { opacity: "1", transform: "translateY(0)" },
+        },
+        scaleIn: {
+          "0%": { opacity: "0", transform: "scale(0.97)" },
+          "100%": { opacity: "1", transform: "scale(1)" },
+        },
+        growX: {
+          "0%": { transform: "scaleX(0)" },
+          "100%": { transform: "scaleX(1)" },
+        },
+        toastIn: {
+          "0%": { opacity: "0", transform: "translateY(8px)" },
+          "100%": { opacity: "1", transform: "translateY(0)" },
+        },
+        toastOut: {
+          "0%": { opacity: "1", transform: "translateY(0)" },
+          "100%": { opacity: "0", transform: "translateY(4px)" },
+        },
+        // Realce momentáneo de una constancia recién generada (voto, cierre).
+        resaltar: {
+          "0%": { boxShadow: "0 0 0 0 rgba(26, 107, 66, 0.45)" },
+          "100%": { boxShadow: "0 0 0 10px rgba(26, 107, 66, 0)" },
+        },
       },
     },
   },

@@ -24,7 +24,15 @@ export type VotoPendienteInput = {
   diaActual: number;
   destinatarioEmail: string;
   destinatarioNombre: string;
+  /**
+   * El protocolo sigue "en análisis previo": nadie del comité lo ha abierto,
+   * así que la votación aún no está abierta. El correo lo aclara.
+   */
+  enAnalisisPrevio?: boolean;
 };
+
+const NOTA_ANALISIS_PREVIO =
+  "Nadie del comité ha abierto todavía este expediente. Al abrirlo se genera el análisis previo (tarda de 1 a 5 minutos) y en cuanto termina se abre la votación.";
 
 export async function notificarVotoPendiente(
   input: VotoPendienteInput,
@@ -96,6 +104,7 @@ function construirTexto(i: VotoPendienteInput): string {
     ``,
     `   ${i.claveProtocolo} — ${i.tituloProtocolo}`,
     ``,
+    ...(i.enAnalisisPrevio ? [NOTA_ANALISIS_PREVIO, ``] : []),
     `Le pedimos registrar su voto a la brevedad para no demorar el dictamen:`,
     `   ${urlVotar(i.protocoloId)}`,
     ``,
@@ -128,7 +137,14 @@ function construirHtml(i: VotoPendienteInput): string {
       </div>
       <p style="margin:16px 0;font-size:15px;line-height:1.6;">
         Aún no registra su voto sobre este protocolo. Le pedimos hacerlo a la brevedad para no demorar el dictamen.
-      </p>
+      </p>${
+        i.enAnalisisPrevio
+          ? `
+      <p style="margin:16px 0;font-size:14px;line-height:1.6;color:${EMAIL_COLORES.textoSuave};">
+        ${escapeHtml(NOTA_ANALISIS_PREVIO)}
+      </p>`
+          : ""
+      }
       <div style="margin:24px 0;text-align:center;">
         <a href="${escapeHtml(url)}" style="display:inline-block;background:${EMAIL_COLORES.cta};color:#ffffff;text-decoration:none;padding:12px 28px;border-radius:8px;font-size:15px;font-weight:500;">Registrar mi voto</a>
       </div>

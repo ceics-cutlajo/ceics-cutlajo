@@ -4,10 +4,22 @@ import { obtenerUsuarioActual, nombreCompletoDe } from "@/lib/auth/usuario-actua
 import { listarProtocolos } from "@/lib/protocolos/queries";
 import { ETIQUETAS_ESTADO, type EstadoProtocolo } from "@/types/domain";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { Aviso } from "@/components/ui/aviso";
 import { BorrarBorradorBoton } from "./BorrarBorradorBoton";
 
-export default async function DashboardPage() {
+/** Estados en los que la pelota está del lado del investigador. */
+const ESTADOS_ACCION_REQUERIDA: EstadoProtocolo[] = [
+  "observaciones",
+  "aprobado_con_observaciones",
+];
+
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string }>;
+}) {
   const usuario = await obtenerUsuarioActual();
+  const { error } = await searchParams;
 
   // Routing por rol al dashboard correcto
   if (usuario.rolPrincipal === "presidente") redirect("/presidencia");
@@ -16,14 +28,21 @@ export default async function DashboardPage() {
 
   const protocolos = await listarProtocolos();
   const borradores = protocolos.filter((p) => p.estado === "borrador");
+  // Con observaciones (menores o mayores): requieren que el investigador
+  // actúe. Antes los de observaciones menores se contaban como "Aprobados" y
+  // su pendiente no se veía en ningún lado.
+  const accionRequerida = protocolos.filter((p) =>
+    ESTADOS_ACCION_REQUERIDA.includes(p.estado),
+  );
   const enEvaluacion = protocolos.filter((p) =>
-    ["en_evaluacion_ia", "en_revision_comite", "listo_dictamen", "observaciones"].includes(
-      p.estado,
-    ),
+    [
+      "en_evaluacion_ia",
+      "en_revision_comite",
+      "listo_dictamen",
+      "correcciones_menores",
+    ].includes(p.estado),
   );
-  const aprobados = protocolos.filter((p) =>
-    ["aprobado", "aprobado_con_observaciones"].includes(p.estado),
-  );
+  const aprobados = protocolos.filter((p) => p.estado === "aprobado");
 
   return (
     <div className="space-y-8">
@@ -41,16 +60,53 @@ export default async function DashboardPage() {
         }
       />
 
-      <section className="grid grid-cols-1 gap-6 sm:grid-cols-3">
+      {error && (
+        <Aviso tono="error" titulo="No se pudo crear el protocolo">
+          {error}
+        </Aviso>
+      )}
+
+      {accionRequerida.length > 0 && (
+        <Aviso
+          tono="aviso"
+          titulo={
+            accionRequerida.length === 1
+              ? "Tienes un protocolo con observaciones por atender"
+              : `Tienes ${accionRequerida.length} protocolos con observaciones por atender`
+          }
+          acciones={
+            accionRequerida.length === 1 ? (
+              <Link href={`/protocolo/${accionRequerida[0].id}`} className="btn-primary">
+                Atender observaciones
+              </Link>
+            ) : undefined
+          }
+        >
+          El CEICS emitió un acta con observaciones. Atiéndelas y envía tu
+          versión corregida para que continúe la evaluación.
+        </Aviso>
+      )}
+
+      <section className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
         <KpiCard
           label="Borradores"
           valor={borradores.length.toString()}
           hint={borradores.length === 0 ? "Sin borradores" : "Pendientes de enviar"}
         />
         <KpiCard
+          label="Requieren tu acción"
+          valor={accionRequerida.length.toString()}
+          hint={
+            accionRequerida.length === 0
+              ? "Nada pendiente de tu parte"
+              : "Con observaciones por atender"
+          }
+          destacado={accionRequerida.length > 0}
+        />
+        <KpiCard
           label="En evaluación"
           valor={enEvaluacion.length.toString()}
-          hint={enEvaluacion.length === 0 ? "Ninguno en revisión" : "Pendientes de dictamen"}
+          hint={enEvaluacion.length === 0 ? "Ninguno en revisión" : "En manos del comité"}
         />
         <KpiCard
           label="Aprobados"
@@ -85,7 +141,14 @@ export default async function DashboardPage() {
               </thead>
               <tbody className="divide-y divide-ink-100">
                 {protocolos.map((p) => (
-                  <tr key={p.id} className="hover:bg-ink-50">
+                  <tr
+                    key={p.id}
+                    className={
+                      ESTADOS_ACCION_REQUERIDA.includes(p.estado)
+                        ? "bg-warn-soft/40 hover:bg-warn-soft/70"
+                        : "hover:bg-ink-50"
+                    }
+                  >
                     <td className="px-4 py-3 font-mono text-xs text-ink-600">
                       {p.clave ?? "—"}
                     </td>
@@ -94,6 +157,11 @@ export default async function DashboardPage() {
                     </td>
                     <td className="px-4 py-3">
                       <EstadoBadge estado={p.estado} />
+                      {ESTADOS_ACCION_REQUERIDA.includes(p.estado) && (
+                        <div className="mt-1 text-xs font-semibold text-warn">
+                          Acción requerida
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-xs text-ink-500">
                       {new Date(p.created_at).toLocaleDateString("es-MX", {
@@ -103,22 +171,29 @@ export default async function DashboardPage() {
                       })}
                     </td>
                     <td className="px-4 py-3 text-right">
-                      {p.estado === "borrador" || p.estado === "observaciones" ? (
+                      {p.estado === "borrador" ? (
                         <div className="flex items-center justify-end gap-4">
                           <Link
                             href={`/protocolo/${p.id}/editar`}
-                            className="text-xs font-medium text-[var(--accent)] hover:underline"
+                            className="text-xs font-medium text-accent hover:underline"
                           >
                             Continuar →
                           </Link>
-                          {p.estado === "borrador" && (
-                            <BorrarBorradorBoton protocoloId={p.id} />
-                          )}
+                          <BorrarBorradorBoton protocoloId={p.id} titulo={p.titulo} />
                         </div>
+                      ) : ESTADOS_ACCION_REQUERIDA.includes(p.estado) ? (
+                        // Al expediente: ahí están las observaciones del acta
+                        // y el botón para corregir y enviar.
+                        <Link
+                          href={`/protocolo/${p.id}`}
+                          className="text-xs font-semibold text-accent hover:underline"
+                        >
+                          Atender observaciones →
+                        </Link>
                       ) : (
                         <Link
                           href={`/protocolo/${p.id}`}
-                          className="text-xs font-medium text-[var(--accent)] hover:underline"
+                          className="text-xs font-medium text-accent hover:underline"
                         >
                           Ver detalle →
                         </Link>
@@ -135,12 +210,23 @@ export default async function DashboardPage() {
   );
 }
 
-function KpiCard({ label, valor, hint }: { label: string; valor: string; hint: string }) {
+function KpiCard({
+  label,
+  valor,
+  hint,
+  destacado = false,
+}: {
+  label: string;
+  valor: string;
+  hint: string;
+  /** Resalta la tarjeta cuando hay algo que el investigador debe hacer. */
+  destacado?: boolean;
+}) {
   return (
-    <div className="card p-5">
-      <div className="text-eyebrow text-ink-500">{label}</div>
+    <div className={`card p-5 ${destacado ? "border-warn/50 bg-warn-soft/40" : ""}`}>
+      <div className={`text-eyebrow ${destacado ? "text-warn" : "text-ink-500"}`}>{label}</div>
       <div className="mt-2 font-display text-3xl font-semibold text-ink-900">{valor}</div>
-      <div className="mt-1 text-xs text-ink-400">{hint}</div>
+      <div className={`mt-1 text-xs ${destacado ? "text-ink-600" : "text-ink-400"}`}>{hint}</div>
     </div>
   );
 }

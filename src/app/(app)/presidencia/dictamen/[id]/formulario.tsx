@@ -3,6 +3,8 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { emitirDictamenAction } from "@/lib/actas/actions";
+import { useToast } from "@/components/ui/toast";
+import { Spinner } from "@/components/ui/spinner";
 
 type Resolucion =
   | "APROBADO"
@@ -26,6 +28,7 @@ export function FormularioDictamen({
   ipNombre: string;
 }) {
   const router = useRouter();
+  const toast = useToast();
   const [pending, startTransition] = useTransition();
   const [resolucion, setResolucion] = useState<Resolucion>(
     resolucionPrerellenada,
@@ -115,16 +118,32 @@ export function FormularioDictamen({
         observaciones,
       });
       if (r.ok && r.data) {
-        const adv = r.data.advertencia
-          ? `&advertencia=${encodeURIComponent(r.data.advertencia)}`
-          : "";
+        // Confirmación inmediata (el aviso flotante sobrevive al cambio de
+        // página) + constancia fija en el expediente, que lee `?emitida`.
+        const oficio = r.data.numeroOficio;
+        if (r.data.yaExistia) {
+          toast.aviso(
+            `El acta de esta ronda ya estaba emitida — Oficio ${oficio}`,
+            r.data.advertencia ?? "No se emitió una segunda acta.",
+          );
+        } else if (r.data.correoEnviado) {
+          toast.exito(
+            `Acta emitida — Oficio ${oficio}`,
+            `Resolución: ${resolucion}. Se envió por correo al investigador con el PDF adjunto.`,
+          );
+        } else {
+          toast.aviso(
+            `Acta emitida — Oficio ${oficio}`,
+            "El acta quedó registrada, pero el correo al investigador NO se envió. Reenvíalo desde la tarjeta del acta.",
+          );
+        }
         router.push(
-          `/comite/protocolo/${protocoloId}?emitida=${r.data.numeroOficio}${adv}`,
+          `/comite/protocolo/${protocoloId}?emitida=${encodeURIComponent(oficio)}`,
         );
-        router.refresh();
       } else if (!r.ok) {
         setError(r.error);
         setConfirmar(false);
+        toast.error("No se emitió el acta", r.error);
       }
     });
   }
@@ -252,7 +271,7 @@ export function FormularioDictamen({
         <div className="mt-3 rounded-md border border-[var(--accent)]/30 bg-[var(--accent)]/5 p-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs leading-relaxed text-ink-600">
-              ✨ La IA puede redactar un borrador sintetizando los comentarios
+              La IA puede redactar un borrador sintetizando los comentarios
               que el comité dejó al votar. Tú lo revisas y editas antes de emitir.
             </p>
             <button
@@ -261,7 +280,8 @@ export function FormularioDictamen({
               disabled={iaPending || pending}
               className="btn-secondary shrink-0 text-xs disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {iaPending ? "Generando…" : "Generar borrador con IA"}
+              {iaPending && <Spinner className="h-3.5 w-3.5" />}
+              {iaPending ? "Generando borrador…" : "Generar borrador con IA"}
             </button>
           </div>
           {iaNota && (
@@ -354,9 +374,11 @@ export function FormularioDictamen({
                 type="button"
                 onClick={handleEmitir}
                 disabled={pending}
+                aria-busy={pending}
                 className="btn-primary disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {pending ? "Emitiendo…" : "Sí, emitir acta"}
+                {pending && <Spinner />}
+                {pending ? "Emitiendo acta…" : "Sí, emitir acta"}
               </button>
               <button
                 type="button"

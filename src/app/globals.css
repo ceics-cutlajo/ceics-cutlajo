@@ -74,3 +74,20 @@ h4 {
     @apply rounded-md bg-white border border-ink-150;
   }
 }
+
+/* ============================================================
+   Movimiento (design.md §8.13)
+   Quien pide "reducir movimiento" en su sistema no ve animaciones ni
+   transiciones: el contenido aparece directo en su estado final.
+   ============================================================ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

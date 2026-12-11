@@ -18,6 +18,17 @@ import { CardActa } from "@/components/actas/card-acta";
 import { resumenVotacionProtocolo } from "@/lib/evaluaciones/transparencia";
 import { PanelVotacionComite } from "@/components/evaluaciones/panel-votacion-comite";
 import { BotonEnviarCorrecciones } from "@/components/protocolos/boton-enviar-correcciones";
+import { Aviso } from "@/components/ui/aviso";
+import {
+  esNuevoEnRonda,
+  parsearObservacionesActa,
+  rondaEnPreparacion,
+  type ObservacionActa,
+} from "@/lib/reevaluacion/reglas";
+
+// Desde aquí se envían las correcciones, y el envío manda correos en fila
+// (con pausa entre ellos): se da margen para que termine.
+export const maxDuration = 60;
 
 export default async function VerProtocoloPage({
   params,
@@ -31,7 +42,15 @@ export default async function VerProtocoloPage({
   const datos = await obtenerProtocolo(id, { incluirExtraccion: false });
   if (!datos) notFound();
 
-  const { protocolo, coInvestigadores, documentos, eventos, esPropietario } = datos;
+  const {
+    protocolo,
+    coInvestigadores,
+    documentos,
+    documentosHistorial,
+    eventos,
+    esPropietario,
+  } = datos;
+  const rondaActual = protocolo.ronda_actual ?? 1;
 
   // Datos auxiliares para el timeline (en paralelo con las URLs firmadas)
   const admin = createAdminClient();
@@ -59,6 +78,7 @@ export default async function VerProtocoloPage({
     estado: protocolo.estado,
     submitted_at: protocolo.submitted_at,
     versionMaxPreInforme,
+    rondaActual,
   });
 
   const puedeEditar =
@@ -71,6 +91,13 @@ export default async function VerProtocoloPage({
   // Enlaces del acta: se firman al dar clic (ruta /api/actas/[id]), no aquí,
   // para que nunca caduquen mientras se ve el expediente.
   const actaPdfUrl = acta?.pdf_storage_path ? `/api/actas/${acta.id}` : null;
+  const observacionesActa = parsearObservacionesActa(acta?.observaciones);
+  // El acta visible es de una ronda ya cerrada cuando hay una ronda nueva en
+  // curso (el investigador reenvió y el comité aún no dictamina).
+  const actaEsDeRondaPrevia = !!acta && acta.ronda < rondaActual;
+  // Ronda a la que pertenece lo que el investigador sube ahora (para marcar
+  // "versión corregida" en la lista de documentos).
+  const rondaVersionNueva = rondaEnPreparacion(protocolo.estado, rondaActual);
 
   // Votación del comité sobre este protocolo (transparencia).
   const votosComite = await resumenVotacionProtocolo(id, undefined, {
@@ -91,18 +118,36 @@ export default async function VerProtocoloPage({
           )}
           {puedeEditar && (
             <Link href={`/protocolo/${id}/editar`} className="btn-secondary text-xs">
-              Editar borrador
+              {protocolo.estado === "borrador" ? "Editar borrador" : "Corregir protocolo"}
             </Link>
           )}
         </div>
       )}
 
-      {enviado === "1" && (
-        <div className="rounded-md border border-good/30 bg-good-soft px-4 py-4 text-sm text-good">
-          ✅ <strong>Protocolo enviado al CEICS.</strong> Recibirás un correo cuando el comité emita
-          su dictamen. Puedes seguir el estado desde este expediente.
-        </div>
-      )}
+      {/* Constancia del envío: solo si el estado confirma que sí se envió
+          (la marca de la URL por sí sola no prueba nada). */}
+      {enviado === "1" &&
+        ["en_evaluacion_ia", "en_revision_comite", "correcciones_menores"].includes(
+          protocolo.estado,
+        ) && (
+          <Aviso
+            tono="exito"
+            className="animate-fade-in-up"
+            titulo={
+              protocolo.estado === "correcciones_menores"
+                ? "Correcciones enviadas al CEICS"
+                : rondaActual > 1
+                  ? `Versión corregida enviada al CEICS · ronda ${rondaActual}`
+                  : "Protocolo enviado al CEICS"
+            }
+          >
+            {protocolo.estado === "correcciones_menores"
+              ? "La Presidencia del CEICS revisará tus correcciones y emitirá el acta final. Te avisaremos por correo."
+              : rondaActual > 1
+                ? "Se avisó por correo a los miembros del comité, que evaluarán de nuevo el protocolo. Recibirás un correo cuando se emita el dictamen de esta ronda."
+                : "Se avisó por correo a los miembros del comité. Recibirás un correo cuando se emita el dictamen; puedes seguir el avance desde este expediente."}
+          </Aviso>
+        )}
 
       {/* Acción requerida: el comité devolvió el protocolo con observaciones */}
       {esPropietario && protocolo.estado === "observaciones" && (
@@ -116,19 +161,15 @@ export default async function VerProtocoloPage({
             vuelve a enviar el protocolo. Se evaluará en una nueva ronda
             conservando el historial de la anterior.
           </p>
-          {acta?.observaciones && (
-            <div className="mt-4 rounded-md bg-bg-1 p-4">
-              <p className="text-eyebrow text-ink-500">
-                Observaciones del acta {acta.numero_oficio}
-              </p>
-              <pre className="mt-2 whitespace-pre-wrap font-sans text-sm leading-relaxed text-ink-800">
-                {acta.observaciones}
-              </pre>
-            </div>
+          {acta && (
+            <ListaObservaciones
+              oficio={acta.numero_oficio}
+              observaciones={observacionesActa}
+            />
           )}
           <Link
             href={`/protocolo/${id}/editar`}
-            className="btn-primary mt-5 inline-block text-sm"
+            className="btn-primary mt-5 inline-flex text-sm"
           >
             Corregir y reenviar
           </Link>
@@ -143,29 +184,25 @@ export default async function VerProtocoloPage({
             Atiende las observaciones menores y envía tus correcciones
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-ink-700">
-            El comité aprobó tu protocolo con observaciones menores. Atiéndelas y,
-            si lo necesitas, actualiza tus documentos. Al enviar tus correcciones,
-            la Presidencia las ratificará y emitirá el dictamen final{" "}
-            <strong>con el mismo número de protocolo</strong>, dejando constancia
-            de que se incorporaron las correcciones. No se requiere una nueva
-            votación del comité.
+            El comité aprobó tu protocolo con observaciones menores. Atiéndelas y
+            sube la versión corregida de los documentos que cambien. Al enviar
+            tus correcciones, la Presidencia las ratificará y emitirá el
+            dictamen final{" "}
+            <strong>con la misma clave de protocolo</strong>, dejando constancia
+            de que se incorporaron las correcciones.
           </p>
-          {acta?.observaciones && (
-            <div className="mt-4 rounded-md bg-bg-1 p-4">
-              <p className="text-eyebrow text-ink-500">
-                Observaciones del acta {acta.numero_oficio}
-              </p>
-              <pre className="mt-2 whitespace-pre-wrap font-sans text-sm leading-relaxed text-ink-800">
-                {acta.observaciones}
-              </pre>
-            </div>
+          {acta && (
+            <ListaObservaciones
+              oficio={acta.numero_oficio}
+              observaciones={observacionesActa}
+            />
           )}
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <Link
-              href={`/protocolo/${id}/editar`}
-              className="btn-secondary inline-block text-sm"
+              href={`/protocolo/${id}/editar?paso=4`}
+              className="btn-secondary inline-flex text-sm"
             >
-              Actualizar documentos
+              Subir versión corregida de documentos
             </Link>
           </div>
           <BotonEnviarCorrecciones protocoloId={id} />
@@ -210,6 +247,7 @@ export default async function VerProtocoloPage({
           hashFolio={acta.hash_folio}
           pdfUrl={actaPdfUrl}
           enviadaAt={acta.enviada_a_investigador_at}
+          esDeRondaPrevia={actaEsDeRondaPrevia}
         />
       )}
 
@@ -274,13 +312,15 @@ export default async function VerProtocoloPage({
               })}
             />
           )}
-          {protocolo.fecha_aprobacion && (
+          {/* "Aprobado" y "Vence" solo cuando el protocolo está aprobado: con
+              observaciones pendientes esas fechas confundían. */}
+          {protocolo.estado === "aprobado" && protocolo.fecha_aprobacion && (
             <Dato
               label="Aprobado"
               value={new Date(protocolo.fecha_aprobacion).toLocaleDateString("es-MX")}
             />
           )}
-          {protocolo.fecha_vencimiento && (
+          {protocolo.estado === "aprobado" && protocolo.fecha_vencimiento && (
             <Dato
               label="Vence"
               value={new Date(protocolo.fecha_vencimiento).toLocaleDateString("es-MX")}
@@ -332,6 +372,11 @@ export default async function VerProtocoloPage({
                       ? d.etiqueta || "Anexo"
                       : ETIQUETAS_DOCUMENTO[d.tipo_documento_id as TipoDocumento] ??
                         d.tipo_documento_id}
+                    {esNuevoEnRonda(d.ronda, rondaVersionNueva) && (
+                      <span className="ml-2 rounded-full bg-good-soft px-2 py-0.5 text-[11px] font-medium text-good">
+                        Versión corregida · ronda {d.ronda}
+                      </span>
+                    )}
                   </div>
                   <div className="font-mono text-xs text-ink-500">
                     {d.nombre_original} · {(d.tamano_bytes / 1024 / 1024).toFixed(2)} MB
@@ -342,7 +387,7 @@ export default async function VerProtocoloPage({
                     href={d.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-xs font-medium text-[var(--accent)] hover:underline"
+                    className="text-xs font-medium text-accent hover:underline"
                   >
                     Descargar ↓
                   </a>
@@ -350,6 +395,33 @@ export default async function VerProtocoloPage({
               </li>
             ))}
           </ul>
+        )}
+        {documentosHistorial.length > 0 && (
+          <details className="mt-4 rounded-md border border-ink-150 bg-ink-50 px-3 py-2">
+            <summary className="cursor-pointer text-xs font-medium text-ink-600">
+              Versiones anteriores conservadas ({documentosHistorial.length})
+            </summary>
+            <ul className="mt-2 space-y-1.5">
+              {documentosHistorial.map((d) => (
+                <li key={d.id} className="flex items-center justify-between gap-3 text-xs">
+                  <span className="min-w-0 truncate text-ink-600">
+                    {ETIQUETAS_DOCUMENTO[d.tipo_documento_id as TipoDocumento] ??
+                      d.tipo_documento_id}{" "}
+                    · ronda {d.ronda} ·{" "}
+                    <span className="font-mono">{d.nombre_original}</span>
+                  </span>
+                  <a
+                    href={`/api/documentos/${d.id}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="shrink-0 font-medium text-accent hover:underline"
+                  >
+                    Descargar ↓
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </details>
         )}
       </section>
 
@@ -368,7 +440,7 @@ export default async function VerProtocoloPage({
         <ol className="mt-3 space-y-3">
           {eventos.map((e) => (
             <li key={e.id} className="flex gap-3 text-sm">
-              <div className="mt-1 h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" />
+              <div className="mt-1 h-2 w-2 shrink-0 rounded-full bg-accent" />
               <div>
                 <div className="text-ink-700">{formatearDescripcionEvento(e.descripcion) || e.tipo}</div>
                 <div className="text-xs text-ink-400">
@@ -388,9 +460,37 @@ export default async function VerProtocoloPage({
           href="/dashboard"
           className="text-sm font-medium text-ink-700 hover:text-ink-900 hover:underline"
         >
-          ← Volver al dashboard
+          ← Volver a Mis protocolos
         </Link>
       </div>
+    </div>
+  );
+}
+
+/** Observaciones del acta como lista numerada (una por renglón del acta). */
+function ListaObservaciones({
+  oficio,
+  observaciones,
+}: {
+  oficio: string;
+  observaciones: ObservacionActa[];
+}) {
+  if (observaciones.length === 0) return null;
+  return (
+    <div className="mt-4 rounded-md bg-bg-1 p-4">
+      <p className="text-eyebrow text-ink-500">
+        Observaciones del acta {oficio} ({observaciones.length})
+      </p>
+      <ol className="mt-2 space-y-2">
+        {observaciones.map((o) => (
+          <li key={o.numero} className="flex gap-3 text-sm leading-relaxed text-ink-800">
+            <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-ink-200 text-[11px] font-semibold text-ink-700">
+              {o.numero}
+            </span>
+            <span>{o.texto}</span>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }

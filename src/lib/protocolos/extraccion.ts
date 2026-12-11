@@ -27,6 +27,34 @@ export type ExtraccionTextoResultado = {
   requiereOcr?: boolean;
 };
 
+/**
+ * Lee un PDF con `pdf-parse` (texto y número de páginas).
+ *
+ * Se le entrega una copia en un `Uint8Array` propio y NO el `Buffer` tal cual.
+ * La versión de pdf.js que trae `pdf-parse` duplica internamente lo que recibe
+ * y, cuando es un `Buffer` pequeño, Node coloca ese duplicado dentro de su
+ * reserva compartida de memoria; pdf.js termina leyendo bytes ajenos y
+ * devuelve texto vacío (el archivo parecería escaneado) o un error de
+ * estructura. Les pasa a los archivos de menos de la mitad de
+ * `Buffer.poolSize`: 32 KB con el valor de Node 26 (65 536) y 4 KB con el
+ * valor histórico (8 192); es decir, a PDF reales de una o dos páginas. Con
+ * un `Uint8Array` el duplicado interno siempre tiene memoria propia.
+ *
+ * Prueba que lo vigila: «lectura de PDF…» en `scripts/test-reevaluacion.mjs`.
+ */
+export async function leerPdf(
+  buffer: Buffer,
+): Promise<{ text: string; numpages: number | null }> {
+  // @ts-ignore — pdf-parse importa por subpath sin types modernos
+  const pdfParseModule = await import("pdf-parse/lib/pdf-parse.js");
+  const pdfParse = pdfParseModule.default ?? pdfParseModule;
+  const resultado = await pdfParse(new Uint8Array(buffer));
+  return {
+    text: typeof resultado?.text === "string" ? resultado.text : "",
+    numpages: typeof resultado?.numpages === "number" ? resultado.numpages : null,
+  };
+}
+
 // Por debajo de este umbral consideramos que el PDF NO tiene capa de texto
 // utilizable (típico de escaneos): pdf-parse devuelve "" o unos pocos caracteres
 // de ruido. Lo bastante alto para descartar basura, lo bastante bajo para no
@@ -53,11 +81,8 @@ export async function extraerTextoDeBuffer(
   }
 
   if (mimeType === "application/pdf") {
-    // @ts-ignore — pdf-parse importa por subpath sin types modernos
-    const pdfParseModule = await import("pdf-parse/lib/pdf-parse.js");
-    const pdfParse = pdfParseModule.default ?? pdfParseModule;
-    const result = await pdfParse(buffer);
-    const texto = limpiarTexto((result.text as string) ?? "");
+    const result = await leerPdf(buffer);
+    const texto = limpiarTexto(result.text);
     // PDF escaneado / sin capa de texto: no hay nada que mandar como texto.
     // Señalamos requiereOcr para que el route lo lea por visión (bloque document).
     if (texto.length < MIN_CARACTERES_PDF) {

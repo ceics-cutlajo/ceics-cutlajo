@@ -10,6 +10,12 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { obtenerUsuarioActual, esMiembroComite } from "@/lib/auth/usuario-actual";
 import type { EstadoProtocolo } from "@/types/domain";
+import {
+  clasificarDocumentosPorRonda,
+  derivarTipoRonda,
+  type TipoRonda,
+} from "@/lib/reevaluacion/reglas";
+import { ESTADOS_EN_EVALUACION } from "./clasificar-bandeja";
 
 export type ProtocoloResumen = {
   id: string;
@@ -96,6 +102,8 @@ export type DocumentoRow = {
   uploaded_at: string;
   /** Etiqueta libre (solo anexos); null para los tipos fijos. */
   etiqueta: string | null;
+  /** Ronda de evaluación para la que se subió (1 = sometimiento inicial). */
+  ronda: number;
 };
 
 export type EventoRow = {
@@ -147,6 +155,8 @@ export async function obtenerProtocolo(
   protocolo: ProtocoloCompleto;
   coInvestigadores: CoInvestigadorRow[];
   documentos: DocumentoRow[];
+  /** Versiones de rondas anteriores que fueron sustituidas (se conservan). */
+  documentosHistorial: DocumentoRow[];
   eventos: EventoRow[];
   esPropietario: boolean;
   extraccion: ResultadoExtraccion | null;
@@ -178,7 +188,7 @@ export async function obtenerProtocolo(
       .order("orden"),
     admin
       .from("protocolo_documentos")
-      .select("id, tipo_documento_id, nombre_original, storage_path, mime_type, tamano_bytes, uploaded_at, etiqueta")
+      .select("id, tipo_documento_id, nombre_original, storage_path, mime_type, tamano_bytes, uploaded_at, etiqueta, ronda")
       .eq("protocolo_id", protocoloId)
       .order("ronda", { ascending: false })
       .order("uploaded_at", { ascending: false }),
@@ -209,35 +219,27 @@ export async function obtenerProtocolo(
     cronograma: protocolo.cronograma ?? [],
   } as ProtocoloCompleto;
 
-  // Versionado por ronda: mostrar solo la ÚLTIMA versión de cada tipo de
-  // documento. `docs` viene ordenado por (ronda desc, uploaded_at desc) desde
-  // la query, así que la PRIMERA ocurrencia de cada tipo es la vigente. Las
-  // versiones de rondas anteriores se conservan en Storage/BD pero no se listan
-  // en el expediente (acarreo de la versión más reciente entre rondas).
-  // (La dedupe depende de ese orden de la query — no reordenar antes de aquí.)
-  const docsVigentes: NonNullable<typeof docs> = [];
-  if (docs) {
-    const tiposVistos = new Set<string>();
-    for (const d of docs) {
-      // Los anexos NO se deduplican (puede haber varios); los tipos fijos sí
-      // (solo la versión vigente más reciente entre rondas).
-      if (d.tipo_documento_id === "anexo") {
-        docsVigentes.push(d);
-        continue;
-      }
-      if (tiposVistos.has(d.tipo_documento_id)) continue;
-      tiposVistos.add(d.tipo_documento_id);
-      docsVigentes.push(d);
-    }
-    // Orden de presentación estable por tipo (independiente de la ronda/fecha,
-    // para no mezclar visualmente versiones de distintas rondas por timestamp).
-    docsVigentes.sort((a, b) => a.tipo_documento_id.localeCompare(b.tipo_documento_id));
-  }
+  // Versionado por ronda: la versión VIGENTE de cada tipo de documento es la
+  // más reciente; `docs` viene ordenado por (ronda desc, uploaded_at desc), así
+  // que la primera ocurrencia de cada tipo es la vigente. Las versiones
+  // sustituidas no se pierden: van a `documentosHistorial` para que el comité
+  // pueda comparar contra lo que evaluó en la ronda anterior.
+  // (La clasificación depende de ese orden de la query — no reordenar antes.)
+  const conRonda = ((docs ?? []) as DocumentoRow[]).map((d) => ({
+    ...d,
+    ronda: d.ronda ?? 1,
+  }));
+  const { vigentes: docsVigentes, historial: docsHistorial } =
+    clasificarDocumentosPorRonda(conRonda);
+  // Orden de presentación estable por tipo (independiente de la ronda/fecha,
+  // para no mezclar visualmente versiones de distintas rondas por timestamp).
+  docsVigentes.sort((a, b) => a.tipo_documento_id.localeCompare(b.tipo_documento_id));
 
   return {
     protocolo: protocoloNorm,
     coInvestigadores: (coInvs ?? []) as CoInvestigadorRow[],
-    documentos: docsVigentes as DocumentoRow[],
+    documentos: docsVigentes,
+    documentosHistorial: docsHistorial,
     eventos: (eventos ?? []) as EventoRow[],
     esPropietario,
     extraccion,
@@ -300,8 +302,15 @@ export type ProtocoloBandeja = ProtocoloResumen & {
   solicita_dispensa_consentimiento: boolean;
   ronda_actual: number;
   emailsConflicto: string[];
+  /** Modalidad de la ronda en curso (derivada del acta de la ronda previa). */
+  tipo_ronda: TipoRonda;
 };
 
+/**
+ * Protocolos EN EVALUACIÓN: desde que se someten hasta que existe el acta
+ * final. Incluye los que esperan correcciones del investigador (acta con
+ * observaciones) y las correcciones menores por ratificar: siguen activos.
+ */
 export async function listarBandejaComite(): Promise<ProtocoloBandeja[]> {
   const usuario = await obtenerUsuarioActual();
   if (!esMiembroComite(usuario.roles)) return [];
@@ -313,15 +322,32 @@ export async function listarBandejaComite(): Promise<ProtocoloBandeja[]> {
     .select(
       "id, clave, titulo, resumen, estado, created_at, submitted_at, numero_oficio, investigador_principal_id, solicita_dispensa_consentimiento, ronda_actual",
     )
-    .in("estado", [
-      "en_evaluacion_ia",
-      "en_revision_comite",
-      "observaciones",
-      "listo_dictamen",
-    ])
+    .in("estado", [...ESTADOS_EN_EVALUACION])
     .order("submitted_at", { ascending: false, nullsFirst: false });
 
   if (!prots || prots.length === 0) return [];
+
+  // Resolución del acta previa, solo para protocolos en ronda 2+: dice si la
+  // ronda es una re-evaluación completa o una verificación de observaciones.
+  const idsRondaPosterior = prots
+    .filter((p) => (p.ronda_actual ?? 1) > 1)
+    .map((p) => p.id);
+  const resolucionPrevia = new Map<string, string>();
+  if (idsRondaPosterior.length > 0) {
+    const { data: actas } = await admin
+      .from("actas")
+      .select("protocolo_id, ronda, resolucion")
+      .in("protocolo_id", idsRondaPosterior)
+      .order("ronda", { ascending: false });
+    const rondaDe = new Map(prots.map((p) => [p.id, p.ronda_actual ?? 1]));
+    for (const a of actas ?? []) {
+      // La más reciente ANTERIOR a la ronda en curso (viene ordenado desc).
+      if (resolucionPrevia.has(a.protocolo_id)) continue;
+      if ((a.ronda ?? 1) < (rondaDe.get(a.protocolo_id) ?? 1)) {
+        resolucionPrevia.set(a.protocolo_id, a.resolucion);
+      }
+    }
+  }
 
   const ipIds = Array.from(new Set(prots.map((p) => p.investigador_principal_id)));
   const protocoloIds = prots.map((p) => p.id);
@@ -392,6 +418,7 @@ export async function listarBandejaComite(): Promise<ProtocoloBandeja[]> {
       solicita_dispensa_consentimiento: p.solicita_dispensa_consentimiento ?? false,
       ronda_actual: p.ronda_actual ?? 1,
       emailsConflicto: [...(ipEmail ? [ipEmail] : []), ...emailsCoInv],
+      tipo_ronda: derivarTipoRonda(p.ronda_actual ?? 1, resolucionPrevia.get(p.id)),
     };
   });
 }

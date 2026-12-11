@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import Link from "next/link";
 import { CATEGORIAS, ETIQUETAS_CATEGORIA, type Categoria } from "@/lib/checklist";
 import type { PreDictamen } from "@/lib/ia/schema-pre-dictamen";
 import { derivarVotoGlobal } from "@/lib/evaluaciones/derivar-voto-global";
@@ -16,36 +16,66 @@ import {
   registrarEvaluacionAction,
   registrarAbstencionCoiAction,
   forzarCierreAction,
+  type VotoRegistrado,
 } from "@/lib/evaluaciones/actions";
+import {
+  ETIQUETA_VOTO,
+  TONO_VOTO,
+  resumenConteo,
+} from "@/lib/evaluaciones/etiquetas";
+import { useToast, type ToastApi } from "@/components/ui/toast";
+import { Aviso } from "@/components/ui/aviso";
+import { Spinner } from "@/components/ui/spinner";
+
+type Progreso = { emitidos: number; decisivos: number; total: number };
 
 type Props = {
   protocoloId: string;
+  /** Estado del protocolo: decide si la votación está abierta, en espera o cerrada. */
+  estadoProtocolo: string;
+  /** Recomendación del comité al cierre (solo cuando ya cerró la votación). */
+  recomendacionComite: string | null;
+  /** Quien mira puede emitir el dictamen (Presidencia, o Secretaría por delegación). */
+  puedeEmitirDictamen: boolean;
   preDictamen: PreDictamen | null;
   conflictoInteres: boolean;
   esPresidente: boolean;
   evaluacionPrevia: EvaluacionConBloques | null;
-  progresoVotacion: { emitidos: number; decisivos: number; total: number };
+  progresoVotacion: Progreso;
 };
+
+const ESTADO_VOTACION_ABIERTA = "en_revision_comite";
+const ESTADO_ANALISIS_PREVIO = "en_evaluacion_ia";
+
+/**
+ * Confirma con un aviso flotante que el voto quedó guardado. El detalle dice
+ * además si con ese voto se completó la votación.
+ */
+function avisarVotoRegistrado(toast: ToastApi, v: VotoRegistrado) {
+  // La hora en español termina en «p.m.»: no se le añade otro punto.
+  const fecha = formatearFechaVoto(v.votadoAt);
+  const base = `${ETIQUETA_VOTO[v.voto]} · ${fecha}${fecha.endsWith(".") ? "" : "."}`;
+  if (v.cierre.motivo === "cerrada") {
+    toast.exito(
+      "Tu voto quedó registrado",
+      `${base} Con tu voto se completó la votación: el protocolo pasó a dictamen de Presidencia.`,
+    );
+    if (v.cierre.avisoPresidencia === "fallido") {
+      toast.aviso(
+        "No se pudo avisar por correo a Presidencia",
+        "La votación sí quedó cerrada. Conviene avisarle por otro medio que el protocolo está listo para dictamen.",
+      );
+    }
+    return;
+  }
+  toast.exito("Tu voto quedó registrado", base);
+}
 
 const ETIQUETA_RESULTADO: Record<ResultadoCumplimiento, string> = {
   cumple: "Cumple",
   parcial: "Cumple parcialmente",
   no_cumple: "No cumple",
   no_aplica: "No aplica",
-};
-
-const ETIQUETA_VOTO: Record<TipoVoto, string> = {
-  aprobar: "Aprobar",
-  aprobar_con_observaciones: "Aprobar con observaciones",
-  no_aprobar: "No aprobar",
-  abstener: "Abstener",
-};
-
-const TONO_VOTO: Record<TipoVoto, string> = {
-  aprobar: "bg-good-soft text-good",
-  aprobar_con_observaciones: "bg-warn-soft text-warn",
-  no_aprobar: "bg-bad-soft text-bad",
-  abstener: "bg-ink-100 text-ink-700",
 };
 
 const TONO_RESULTADO: Record<ResultadoCumplimiento, string> = {
@@ -66,36 +96,98 @@ const VOTOS_FINALES: TipoVoto[] = [
 ];
 
 export function FormularioVoto(props: Props) {
+  // Vive en este envoltorio (que no se desmonta al refrescarse los datos) para
+  // que la constancia siga visible cuando el formulario es sustituido por el
+  // resumen del voto.
+  const [recienEmitido, setRecienEmitido] = useState<VotoRegistrado | null>(null);
+
+  const pie = (
+    <PieCierreVotacion
+      protocoloId={props.protocoloId}
+      estadoProtocolo={props.estadoProtocolo}
+      recomendacionComite={props.recomendacionComite}
+      puedeEmitirDictamen={props.puedeEmitirDictamen}
+      esPresidente={props.esPresidente}
+      progreso={props.progresoVotacion}
+    />
+  );
+
   if (props.evaluacionPrevia) {
     return (
       <ResumenVotoEmitido
         evaluacion={props.evaluacionPrevia}
-        esPresidente={props.esPresidente}
-        protocoloId={props.protocoloId}
         progreso={props.progresoVotacion}
+        recienEmitido={recienEmitido}
+        pie={pie}
       />
     );
   }
-  if (props.conflictoInteres) {
-    return <FormularioAbstencionCoi protocoloId={props.protocoloId} />;
-  }
-  if (!props.preDictamen) {
+
+  // Sin voto propio y la votación ya no está abierta: nada que emitir.
+  if (
+    props.estadoProtocolo !== ESTADO_VOTACION_ABIERTA &&
+    props.estadoProtocolo !== ESTADO_ANALISIS_PREVIO
+  ) {
+    // Una ronda cerrada sin un solo voto es el carril de observaciones
+    // menores: la ratifica Presidencia, sin votación del comité.
+    if (props.progresoVotacion.emitidos === 0) {
+      const porRatificar = props.estadoProtocolo === "correcciones_menores";
+      return (
+        <section className="card p-6">
+          <h2 className="text-display-2">
+            {porRatificar
+              ? "Esta ronda no lleva votación"
+              : "Esta ronda no llevó votación"}
+          </h2>
+          <p className="mt-3 text-sm leading-relaxed text-ink-600">
+            {porRatificar
+              ? "El investigador envió correcciones a observaciones menores. Presidencia las revisa y, si proceden, ratifica la aprobación; no se requiere una nueva votación del comité."
+              : "El investigador envió correcciones a observaciones menores y Presidencia las ratificó; no se requirió una nueva votación del comité."}{" "}
+            Los votos de la ronda anterior están en «Votación del comité»,
+            arriba.
+          </p>
+        </section>
+      );
+    }
     return (
       <section className="card p-6">
-        <h2 className="text-display-2">Emitir voto</h2>
-        <p className="mt-3 text-sm text-ink-500">
-          Tienes que esperar a que el pre-dictamen IA termine de generarse antes
-          de poder votar. La página se refresca sola cuando esté listo.
+        <h2 className="text-display-2">Votación cerrada</h2>
+        <p className="mt-3 text-sm leading-relaxed text-ink-600">
+          La votación de esta ronda ya cerró con {props.progresoVotacion.emitidos}{" "}
+          de {props.progresoVotacion.total} votos y no registraste voto en ella.
+          El detalle por integrante está en «Votación del comité», arriba.
         </p>
+        {pie}
       </section>
     );
   }
+
+  const enEspera = (
+    <section className="card p-6">
+      <h2 className="text-display-2">Emitir voto</h2>
+      <p className="mt-3 text-sm leading-relaxed text-ink-600">
+        La votación se abre cuando termine el análisis previo (pre-dictamen) de
+        esta ronda. Esta página se actualiza sola en cuanto esté listo.
+      </p>
+    </section>
+  );
+  if (props.estadoProtocolo === ESTADO_ANALISIS_PREVIO) return enEspera;
+  if (props.conflictoInteres) {
+    return (
+      <FormularioAbstencionCoi
+        protocoloId={props.protocoloId}
+        onEmitido={setRecienEmitido}
+      />
+    );
+  }
+  if (!props.preDictamen) return enEspera;
   return (
     <FormularioVotoCompleto
       protocoloId={props.protocoloId}
       preDictamen={props.preDictamen}
-      esPresidente={props.esPresidente}
       progreso={props.progresoVotacion}
+      onEmitido={setRecienEmitido}
+      pie={pie}
     />
   );
 }
@@ -114,15 +206,17 @@ type EstadoBloque = {
 function FormularioVotoCompleto({
   protocoloId,
   preDictamen,
-  esPresidente,
   progreso,
+  onEmitido,
+  pie,
 }: {
   protocoloId: string;
   preDictamen: PreDictamen;
-  esPresidente: boolean;
-  progreso: { emitidos: number; decisivos: number; total: number };
+  progreso: Progreso;
+  onEmitido: (v: VotoRegistrado) => void;
+  pie: React.ReactNode;
 }) {
-  const router = useRouter();
+  const toast = useToast();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [comentarioGlobal, setComentarioGlobal] = useState("");
@@ -249,9 +343,15 @@ function FormularioVotoCompleto({
       if (!res.ok) {
         setError(res.error);
         setConfirmando(false);
+        toast.error("No se registró tu voto", res.error);
         return;
       }
-      router.refresh();
+      // La acción ya refrescó los datos de esta página (revalidatePath): el
+      // formulario se sustituye por «Tu voto registrado» sin recarga extra.
+      if (res.data) {
+        onEmitido(res.data);
+        avisarVotoRegistrado(toast, res.data);
+      }
     });
   }
 
@@ -383,12 +483,12 @@ function FormularioVotoCompleto({
             type="button"
             onClick={() => setConfirmando(true)}
             disabled={erroresValidacion.length > 0 || avisoVotoSinSustento != null}
-            className="rounded-md bg-[var(--accent)] px-5 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
+            className="btn-primary px-5 disabled:cursor-not-allowed"
           >
             Emitir voto
           </button>
         ) : (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm text-ink-700">
               ¿Confirmas emitir como <strong>{ETIQUETA_VOTO[votoEfectivo]}</strong>?
             </span>
@@ -396,7 +496,7 @@ function FormularioVotoCompleto({
               type="button"
               onClick={() => setConfirmando(false)}
               disabled={pending}
-              className="rounded-md border border-ink-200 px-3 py-1.5 text-sm"
+              className="btn-secondary"
             >
               Cancelar
             </button>
@@ -404,17 +504,17 @@ function FormularioVotoCompleto({
               type="button"
               onClick={emitir}
               disabled={pending}
-              className="rounded-md bg-[var(--accent)] px-4 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+              aria-busy={pending}
+              className="btn-primary"
             >
-              {pending ? "Enviando…" : "Sí, confirmar"}
+              {pending && <Spinner />}
+              {pending ? "Registrando tu voto…" : "Sí, confirmar"}
             </button>
           </div>
         )}
       </div>
 
-      {esPresidente && (
-        <BotonForzarCierreFooter protocoloId={protocoloId} progreso={progreso} />
-      )}
+      {pie}
     </section>
   );
 }
@@ -535,8 +635,14 @@ function BloqueVotoCard({
 // FormularioAbstencionCoi
 // ============================================================
 
-function FormularioAbstencionCoi({ protocoloId }: { protocoloId: string }) {
-  const router = useRouter();
+function FormularioAbstencionCoi({
+  protocoloId,
+  onEmitido,
+}: {
+  protocoloId: string;
+  onEmitido: (v: VotoRegistrado) => void;
+}) {
+  const toast = useToast();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [motivo, setMotivo] = useState("");
@@ -550,9 +656,13 @@ function FormularioAbstencionCoi({ protocoloId }: { protocoloId: string }) {
       });
       if (!res.ok) {
         setError(res.error);
+        toast.error("No se registró la abstención", res.error);
         return;
       }
-      router.refresh();
+      if (res.data) {
+        onEmitido(res.data);
+        avisarVotoRegistrado(toast, res.data);
+      }
     });
   }
 
@@ -586,8 +696,10 @@ function FormularioAbstencionCoi({ protocoloId }: { protocoloId: string }) {
           type="button"
           onClick={confirmar}
           disabled={pending}
-          className="rounded-md bg-[var(--accent)] px-5 py-2 text-sm font-medium text-white disabled:opacity-60"
+          aria-busy={pending}
+          className="btn-primary px-5"
         >
+          {pending && <Spinner />}
           {pending ? "Registrando…" : "Confirmar abstención por COI"}
         </button>
       </div>
@@ -601,17 +713,40 @@ function FormularioAbstencionCoi({ protocoloId }: { protocoloId: string }) {
 
 function ResumenVotoEmitido({
   evaluacion,
-  esPresidente,
-  protocoloId,
   progreso,
+  recienEmitido,
+  pie,
 }: {
   evaluacion: EvaluacionConBloques;
-  esPresidente: boolean;
-  protocoloId: string;
-  progreso: { emitidos: number; decisivos: number; total: number };
+  progreso: Progreso;
+  /** Presente solo justo después de votar en esta misma visita. */
+  recienEmitido: VotoRegistrado | null;
+  pie: React.ReactNode;
 }) {
+  const ref = useRef<HTMLElement>(null);
+  const esReciente = recienEmitido != null;
+
+  // Tras votar, la persona estaba al final de un formulario largo que acaba de
+  // desaparecer: se le lleva a la constancia para que no quede duda.
+  useEffect(() => {
+    if (!esReciente) return;
+    ref.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [esReciente]);
+
   return (
-    <section className="card p-6">
+    <section
+      ref={ref}
+      className={`card scroll-mt-6 p-6 ${
+        esReciente ? "animate-resaltar border-good/40" : ""
+      }`}
+    >
+      {esReciente && (
+        <Aviso tono="exito" titulo="Tu voto quedó registrado" className="mb-5">
+          {recienEmitido.cierre.motivo === "cerrada"
+            ? "Con tu voto se completó la votación de esta ronda: el protocolo pasó a dictamen de Presidencia."
+            : "El voto es definitivo y ya cuenta en la votación de esta ronda. No necesitas hacer nada más."}
+        </Aviso>
+      )}
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-display-2">Tu voto registrado</h2>
         <span className="text-xs text-ink-500">
@@ -664,9 +799,7 @@ function ResumenVotoEmitido({
         </div>
       )}
 
-      {esPresidente && (
-        <BotonForzarCierreFooter protocoloId={protocoloId} progreso={progreso} />
-      )}
+      {pie}
     </section>
   );
 }
@@ -697,35 +830,118 @@ function ResumenBloqueRow({ bloque }: { bloque: BloqueVoto }) {
 }
 
 // ============================================================
-// BotonForzarCierreFooter (solo Presidente)
+// PieCierreVotacion — cierre anticipado (solo Presidencia) y constancia
 // ============================================================
 
-function BotonForzarCierreFooter({
+function PieCierreVotacion({
   protocoloId,
+  estadoProtocolo,
+  recomendacionComite,
+  puedeEmitirDictamen,
+  esPresidente,
   progreso,
 }: {
   protocoloId: string;
-  progreso: { emitidos: number; decisivos: number; total: number };
+  estadoProtocolo: string;
+  recomendacionComite: string | null;
+  puedeEmitirDictamen: boolean;
+  esPresidente: boolean;
+  progreso: Progreso;
 }) {
-  const router = useRouter();
+  const toast = useToast();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [confirmando, setConfirmando] = useState(false);
+  // Cierre hecho en esta misma visita (`undefined` = no se ha cerrado aquí).
+  // Permite mostrar la constancia en el acto, sin esperar a que lleguen los
+  // datos nuevos de la página.
+  const [cierreLocal, setCierreLocal] = useState<TipoVoto | null | undefined>(
+    undefined,
+  );
 
-  // Ocultar si no hay votos o si todos los emitidos son abstenciones por COI:
-  // cerrar la votación sin votos decisivos no produce un dictamen útil.
-  if (progreso.decisivos === 0) return null;
+  // Votación cerrada, en espera de dictamen: constancia en lugar del botón.
+  if (estadoProtocolo === "listo_dictamen" || cierreLocal !== undefined) {
+    const rec = (cierreLocal ?? recomendacionComite) as TipoVoto | null;
+    // Solo Presidencia puede forzar el cierre, así que tras un cierre local
+    // quien mira es quien dictamina.
+    const puedeEmitir =
+      puedeEmitirDictamen || (cierreLocal !== undefined && esPresidente);
+    return (
+      <div className="mt-8 border-t border-ink-150 pt-5">
+        <Aviso
+          tono="exito"
+          titulo="Votación cerrada"
+          acciones={
+            puedeEmitir ? (
+              <Link
+                href={`/presidencia/dictamen/${protocoloId}`}
+                className="btn-primary"
+              >
+                Emitir dictamen
+              </Link>
+            ) : undefined
+          }
+        >
+          La votación de esta ronda cerró con {progreso.emitidos} de{" "}
+          {progreso.total} votos.
+          {rec && ETIQUETA_VOTO[rec] && (
+            <>
+              {" "}
+              Recomendación del comité: <strong>{ETIQUETA_VOTO[rec]}</strong>.
+            </>
+          )}{" "}
+          {puedeEmitir
+            ? "Ya puedes emitir el dictamen."
+            : "El protocolo está en espera del dictamen de Presidencia."}
+        </Aviso>
+      </div>
+    );
+  }
+
+  // El cierre anticipado solo existe mientras la votación está abierta, para
+  // Presidencia, y con al menos un voto decisivo (cerrar solo con abstenciones
+  // no produce una recomendación).
+  if (
+    !esPresidente ||
+    estadoProtocolo !== ESTADO_VOTACION_ABIERTA ||
+    progreso.decisivos === 0
+  ) {
+    return null;
+  }
 
   function forzar() {
     setError(null);
     startTransition(async () => {
       const res = await forzarCierreAction(protocoloId);
+      setConfirmando(false);
       if (!res.ok) {
         setError(res.error);
-        setConfirmando(false);
+        toast.error("No se cerró la votación", res.error);
         return;
       }
-      router.refresh();
+      const c = res.data;
+      if (!c || c.motivo === "ya_cerrada") {
+        toast.aviso(
+          "La votación ya estaba cerrada",
+          "El protocolo ya está listo para dictamen.",
+        );
+        return;
+      }
+      if (c.motivo === "sin_decisivos" || c.motivo === "pendiente") {
+        const msg =
+          "Todos los votos emitidos son abstenciones: no hay base para una recomendación. La votación sigue abierta.";
+        setError(msg);
+        toast.aviso("La votación no se cerró", msg);
+        return;
+      }
+      const conteo = resumenConteo(c.conteo);
+      setCierreLocal(c.recomendacion ?? null);
+      toast.exito(
+        "Votación cerrada",
+        `Recomendación del comité: ${
+          c.recomendacion ? ETIQUETA_VOTO[c.recomendacion] : "—"
+        }${conteo ? ` (${conteo})` : ""}. El protocolo quedó listo para dictamen.`,
+      );
     });
   }
 
@@ -737,29 +953,30 @@ function BotonForzarCierreFooter({
         {progreso.total} miembros si consideras que la mayoría es clara.
       </p>
       {error && (
-        <div className="mt-3 rounded-md border border-bad/30 bg-bad-soft px-3 py-2 text-xs text-bad">
+        <Aviso tono="error" compacto className="mt-3">
           {error}
-        </div>
+        </Aviso>
       )}
-      <div className="mt-3 flex items-center gap-2">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         {!confirmando ? (
           <button
             type="button"
             onClick={() => setConfirmando(true)}
-            className="rounded-md border border-warn/40 bg-warn-soft px-4 py-1.5 text-sm font-medium text-warn"
+            className="btn border border-warn/40 bg-warn-soft text-warn hover:bg-warn-soft/70"
           >
             Forzar cierre de votación
           </button>
         ) : (
           <>
             <span className="text-sm text-ink-700">
-              ¿Cerrar con {progreso.emitidos} votos emitidos?
+              ¿Cerrar con {progreso.emitidos} de {progreso.total} votos emitidos?
+              No se podrá reabrir.
             </span>
             <button
               type="button"
               onClick={() => setConfirmando(false)}
               disabled={pending}
-              className="rounded-md border border-ink-200 px-3 py-1.5 text-sm"
+              className="btn-secondary"
             >
               Cancelar
             </button>
@@ -767,9 +984,11 @@ function BotonForzarCierreFooter({
               type="button"
               onClick={forzar}
               disabled={pending}
-              className="rounded-md bg-warn px-4 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+              aria-busy={pending}
+              className="btn bg-warn text-white hover:bg-warn/90"
             >
-              {pending ? "Cerrando…" : "Sí, forzar cierre"}
+              {pending && <Spinner />}
+              {pending ? "Cerrando votación…" : "Sí, forzar cierre"}
             </button>
           </>
         )}

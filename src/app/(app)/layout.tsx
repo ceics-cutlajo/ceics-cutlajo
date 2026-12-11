@@ -1,4 +1,6 @@
 import { Sidebar } from "@/components/layout/Sidebar";
+import { SincronizadorPantalla } from "@/components/layout/SincronizadorPantalla";
+import { ToastProvider } from "@/components/ui/toast";
 import {
   obtenerUsuarioActual,
   inicialesDe,
@@ -20,7 +22,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         }}
       />
       <main className="overflow-y-auto">
-        <div className="mx-auto max-w-6xl px-8 py-10">{children}</div>
+        {/* Los avisos flotantes viven aquí para sobrevivir al refresco de
+            datos y al cambio de página que sigue a cada acción. */}
+        <ToastProvider>
+          <div className="mx-auto max-w-6xl px-8 py-10">{children}</div>
+        </ToastProvider>
+        {/* Hace que la pantalla muestre el resultado de cada acción sin
+            recargar (ver el comentario del componente). */}
+        <SincronizadorPantalla />
       </main>
     </div>
   );

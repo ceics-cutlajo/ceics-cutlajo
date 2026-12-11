@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, useEffect } from "react";
+import { useState, useTransition } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -22,8 +22,13 @@ import {
   subirDocumentoAction,
   eliminarDocumentoAction,
   enviarProtocoloAction,
+  enviarCorreccionesMenoresAction,
   eliminarBorradorAction,
 } from "@/lib/protocolos/actions";
+import { estaEnCorreccion, rondaEnPreparacion } from "@/lib/reevaluacion/reglas";
+import { useToast } from "@/components/ui/toast";
+import { Aviso } from "@/components/ui/aviso";
+import { Spinner } from "@/components/ui/spinner";
 import type {
   ProtocoloCompleto,
   CoInvestigadorRow,
@@ -46,14 +51,40 @@ type WizardProps = {
   protocolo: ProtocoloCompleto;
   coInvestigadores: CoInvestigadorRow[];
   documentos: DocumentoRow[];
+  /** Versiones de rondas anteriores ya sustituidas (se conservan). */
+  documentosHistorial?: DocumentoRow[];
   extraccion: ResultadoExtraccion | null;
   aviso: string | null;
+};
+
+/** Avisos que llegan por la URL al entrar al asistente (resultado de la IA). */
+const AVISOS_ENTRADA: Record<
+  string,
+  { tono: "info" | "error"; titulo: string; texto: string }
+> = {
+  ia_completada: {
+    tono: "info",
+    titulo: "La IA pre-llenó los campos",
+    texto:
+      "Revisa cada paso y corrige lo que veas necesario antes de enviar.",
+  },
+  ia_error: {
+    tono: "error",
+    titulo: "La extracción con IA falló",
+    texto: "Puedes llenar los campos manualmente.",
+  },
+  extraccion_fallida: {
+    tono: "error",
+    titulo: "No pudimos leer el texto del archivo",
+    texto: "Llena el formulario manualmente.",
+  },
 };
 
 export function ProtocoloWizard({
   protocolo,
   coInvestigadores,
   documentos,
+  documentosHistorial = [],
   extraccion,
   aviso,
 }: WizardProps) {
@@ -66,36 +97,18 @@ export function ProtocoloWizard({
     params.set("paso", String(siguiente));
     window.history.replaceState(null, "", `?${params.toString()}`);
   }
-  const [mensaje, setMensaje] = useState<{ tipo: "ok" | "error" | "info"; texto: string } | null>(
-    null,
-  );
+  const toast = useToast();
   const [pending, startTransition] = useTransition();
+  /** Tipo de documento cuya subida está en curso (para girar solo ese botón). */
+  const [subiendo, setSubiendo] = useState<string | null>(null);
   const camposIA = extraccion?.campos ?? {};
+  const avisoEntrada = aviso ? AVISOS_ENTRADA[aviso] : undefined;
 
-  useEffect(() => {
-    if (aviso === "ia_completada") {
-      setMensaje({
-        tipo: "info",
-        texto:
-          "✨ La IA pre-llenó los campos. Revisa cada paso y corrige lo que veas necesario antes de enviar.",
-      });
-    } else if (aviso === "ia_error") {
-      setMensaje({
-        tipo: "error",
-        texto: "La extracción IA falló. Puedes llenar los campos manualmente.",
-      });
-    } else if (aviso === "extraccion_fallida") {
-      setMensaje({
-        tipo: "error",
-        texto: "No pudimos leer el texto del archivo. Llena el formulario manualmente.",
-      });
-    }
-  }, [aviso]);
-
-  function notificar(tipo: "ok" | "error" | "info", texto: string) {
-    setMensaje({ tipo, texto });
-    setTimeout(() => setMensaje(null), 5000);
-  }
+  // Modo corrección: el investigador atiende un acta con observaciones y
+  // prepara la versión de la ronda siguiente.
+  const enCorreccion = estaEnCorreccion(protocolo.estado);
+  const rondaPrep = rondaEnPreparacion(protocolo.estado, protocolo.ronda_actual ?? 1);
+  const esMenores = protocolo.estado === "aprobado_con_observaciones";
 
   return (
     <div className="space-y-6">
@@ -103,32 +116,52 @@ export function ProtocoloWizard({
         <div>
           <p className="text-eyebrow text-ink-500">
             {protocolo.clave ? `Protocolo ${protocolo.clave}` : "Nuevo protocolo"} ·{" "}
-            {protocolo.estado === "borrador" ? "Borrador" : "Con observaciones"}
+            {protocolo.estado === "borrador"
+              ? "Borrador"
+              : esMenores
+                ? `Correcciones a observaciones menores · ronda ${rondaPrep}`
+                : `Versión corregida · ronda ${rondaPrep}`}
             {extraccion && (
-              <span className="ml-2 inline-flex items-center rounded-full bg-[var(--accent)]/10 px-2 py-0.5 text-xs text-[var(--accent)]">
-                ✨ Pre-llenado por IA
+              <span className="ml-2 inline-flex items-center rounded-full bg-accent/10 px-2 py-0.5 text-xs text-accent">
+                Pre-llenado por IA
               </span>
             )}
           </p>
           <h1 className="text-display-1 mt-1 line-clamp-2">{protocolo.titulo}</h1>
         </div>
-        <BotonEliminarBorrador protocoloId={protocolo.id} />
+        {/* Solo un borrador puede eliminarse: lo ya sometido es expediente. */}
+        {protocolo.estado === "borrador" && (
+          <BotonEliminarBorrador protocoloId={protocolo.id} />
+        )}
       </header>
+
+      {enCorreccion && (
+        <Aviso
+          tono="info"
+          titulo={
+            esMenores
+              ? "Estás atendiendo observaciones menores"
+              : "Estás preparando la versión corregida"
+          }
+          acciones={
+            <Link href={`/protocolo/${protocolo.id}`} className="btn-secondary">
+              Ver observaciones del acta
+            </Link>
+          }
+        >
+          Corrige lo que señaló el comité y, en el paso 4, sube la versión
+          corregida de los documentos que cambien. Los documentos que el comité
+          ya evaluó se conservan en el expediente; no necesitas volver a subir
+          los que no cambian.
+        </Aviso>
+      )}
 
       <Stepper paso={paso} onClick={(p) => setPaso(p)} />
 
-      {mensaje && (
-        <div
-          className={`rounded-md px-4 py-3 text-sm ${
-            mensaje.tipo === "ok"
-              ? "border border-good/20 bg-good-soft text-good"
-              : mensaje.tipo === "info"
-                ? "border border-info/20 bg-info-soft text-info"
-                : "border border-bad/20 bg-bad-soft text-bad"
-          }`}
-        >
-          {mensaje.texto}
-        </div>
+      {avisoEntrada && (
+        <Aviso tono={avisoEntrada.tono} titulo={avisoEntrada.titulo}>
+          {avisoEntrada.texto}
+        </Aviso>
       )}
 
       {extraccion?.alertas && extraccion.alertas.length > 0 && paso === 1 && (
@@ -152,10 +185,10 @@ export function ProtocoloWizard({
               startTransition(async () => {
                 const res = await guardarDatosBasicosAction(protocolo.id, payload);
                 if (res.ok) {
-                  notificar("ok", "Datos guardados ✓");
+                  toast.exito("Datos del proyecto guardados");
                   setPaso(2);
                 } else {
-                  notificar("error", res.error);
+                  toast.error("No se guardaron los datos del proyecto", res.error);
                 }
               });
             }}
@@ -171,10 +204,10 @@ export function ProtocoloWizard({
               startTransition(async () => {
                 const res = await guardarDatosClinicosAction(protocolo.id, payload);
                 if (res.ok) {
-                  notificar("ok", "Detalles clínicos guardados ✓");
+                  toast.exito("Detalles clínicos guardados");
                   setPaso(3);
                 } else {
-                  notificar("error", res.error);
+                  toast.error("No se guardaron los detalles clínicos", res.error);
                 }
               });
             }}
@@ -189,9 +222,12 @@ export function ProtocoloWizard({
               startTransition(async () => {
                 const res = await agregarCoInvestigadorAction(protocolo.id, payload);
                 if (res.ok) {
-                  notificar("ok", "Co-investigador agregado");
+                  toast.exito(
+                    "Co-investigador agregado",
+                    `${payload.nombre} ${payload.apellido_paterno}`.trim(),
+                  );
                 } else {
-                  notificar("error", res.error);
+                  toast.error("No se agregó el co-investigador", res.error);
                 }
               });
             }}
@@ -199,9 +235,9 @@ export function ProtocoloWizard({
               startTransition(async () => {
                 const res = await eliminarCoInvestigadorAction(protocolo.id, coInvId);
                 if (res.ok) {
-                  notificar("ok", "Co-investigador eliminado");
+                  toast.exito("Co-investigador eliminado");
                 } else {
-                  notificar("error", res.error);
+                  toast.error("No se eliminó el co-investigador", res.error);
                 }
               });
             }}
@@ -212,18 +248,27 @@ export function ProtocoloWizard({
           <PasoDocumentos
             protocolo={protocolo}
             documentos={documentos}
+            documentosHistorial={documentosHistorial}
+            enCorreccion={enCorreccion}
+            rondaPrep={rondaPrep}
             pending={pending}
+            subiendo={subiendo}
             onSubir={(tipo, file, etiqueta) => {
               const formData = new FormData();
               formData.append("tipo_documento_id", tipo);
               formData.append("archivo", file);
               if (etiqueta) formData.append("etiqueta", etiqueta);
+              setSubiendo(tipo);
               startTransition(async () => {
                 const res = await subirDocumentoAction(protocolo.id, formData);
+                setSubiendo(null);
                 if (res.ok) {
-                  notificar("ok", `Documento "${etiqueta || ETIQUETAS_DOCUMENTO[tipo]}" subido`);
+                  toast.exito(
+                    enCorreccion ? "Versión corregida guardada" : "Documento subido",
+                    `${etiqueta || ETIQUETAS_DOCUMENTO[tipo]} · ${file.name}`,
+                  );
                 } else {
-                  notificar("error", res.error);
+                  toast.error("No se subió el documento", res.error);
                 }
               });
             }}
@@ -231,9 +276,14 @@ export function ProtocoloWizard({
               startTransition(async () => {
                 const res = await eliminarDocumentoAction(protocolo.id, documentoId);
                 if (res.ok) {
-                  notificar("ok", "Documento eliminado");
+                  toast.exito(
+                    enCorreccion ? "Versión nueva retirada" : "Documento eliminado",
+                    enCorreccion
+                      ? "Sigue vigente la versión que el comité ya evaluó."
+                      : undefined,
+                  );
                 } else {
-                  notificar("error", res.error);
+                  toast.error("No se eliminó el documento", res.error);
                 }
               });
             }}
@@ -246,13 +296,31 @@ export function ProtocoloWizard({
             coInvestigadores={coInvestigadores}
             documentos={documentos}
             pending={pending}
+            enCorreccion={enCorreccion}
+            esMenores={esMenores}
+            rondaPrep={rondaPrep}
             onEnviar={() => {
               startTransition(async () => {
-                const res = await enviarProtocoloAction(protocolo.id);
+                // Las observaciones menores tienen su propio carril; antes este
+                // botón respondía con un error que mandaba a buscar otro botón.
+                const res = esMenores
+                  ? await enviarCorreccionesMenoresAction(protocolo.id)
+                  : await enviarProtocoloAction(protocolo.id);
                 if (res.ok) {
+                  toast.exito(
+                    enCorreccion
+                      ? "Correcciones enviadas al CEICS"
+                      : "Protocolo enviado al CEICS",
+                    "Te enviamos un acuse de recibo por correo.",
+                  );
                   router.push(`/protocolo/${protocolo.id}?enviado=1`);
                 } else {
-                  notificar("error", res.error);
+                  toast.error(
+                    enCorreccion
+                      ? "No se enviaron las correcciones"
+                      : "No se envió el protocolo",
+                    res.error,
+                  );
                 }
               });
             }}
@@ -282,7 +350,7 @@ function Stepper({ paso, onClick }: { paso: Paso; onClick: (p: Paso) => void }) 
               onClick={() => onClick(p.num)}
               className={`w-full rounded-md border px-2 py-3 text-left transition ${
                 activo
-                  ? "border-[var(--accent)] bg-white shadow-sm"
+                  ? "border-accent bg-white shadow-sm"
                   : completo
                     ? "border-good/40 bg-good-soft"
                     : "border-ink-200 bg-white"
@@ -292,7 +360,7 @@ function Stepper({ paso, onClick }: { paso: Paso; onClick: (p: Paso) => void }) 
                 <span
                   className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
                     activo
-                      ? "bg-[var(--accent)] text-white"
+                      ? "bg-accent text-white"
                       : completo
                         ? "bg-good text-white"
                         : "bg-ink-100 text-ink-500"
@@ -341,28 +409,59 @@ function Navegacion({ paso, onCambiar }: { paso: Paso; onCambiar: (p: Paso) => v
 
 function BotonEliminarBorrador({ protocoloId }: { protocoloId: string }) {
   const router = useRouter();
+  const toast = useToast();
   const [pending, startTransition] = useTransition();
+  const [confirmando, setConfirmando] = useState(false);
+
+  if (!confirmando) {
+    return (
+      <button
+        type="button"
+        onClick={() => setConfirmando(true)}
+        className="text-xs text-ink-400 hover:text-bad"
+      >
+        Eliminar borrador
+      </button>
+    );
+  }
 
   return (
-    <button
-      onClick={() => {
-        if (
-          !confirm(
-            "¿Eliminar este borrador permanentemente? Se borrarán también los documentos subidos.",
-          )
-        )
-          return;
-        startTransition(async () => {
-          const res = await eliminarBorradorAction(protocoloId);
-          if (res.ok) router.push("/dashboard");
-          else alert(res.error);
-        });
-      }}
-      disabled={pending}
-      className="text-xs text-ink-400 hover:text-bad disabled:opacity-50"
-    >
-      {pending ? "Eliminando..." : "Eliminar borrador"}
-    </button>
+    <div className="flex animate-fade-in flex-col items-end gap-2 text-xs">
+      <span className="max-w-[16rem] text-right text-ink-600">
+        Se eliminarán el borrador y sus documentos. No se puede deshacer.
+      </span>
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          disabled={pending}
+          aria-busy={pending}
+          onClick={() => {
+            startTransition(async () => {
+              const res = await eliminarBorradorAction(protocoloId);
+              if (res.ok) {
+                toast.exito("Borrador eliminado");
+                router.push("/dashboard");
+              } else {
+                setConfirmando(false);
+                toast.error("No se eliminó el borrador", res.error);
+              }
+            });
+          }}
+          className="inline-flex items-center gap-1.5 font-semibold text-bad hover:underline disabled:opacity-50"
+        >
+          {pending && <Spinner className="h-3 w-3" />}
+          {pending ? "Eliminando…" : "Sí, eliminar"}
+        </button>
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() => setConfirmando(false)}
+          className="font-medium text-ink-500 hover:underline disabled:opacity-50"
+        >
+          Cancelar
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -1061,20 +1160,41 @@ function PasoCoInvestigadores({
 // Paso 4: Documentos
 // =============================================================
 
+const ACEPTA_ARCHIVOS =
+  ".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
 function PasoDocumentos({
   protocolo,
   documentos,
+  documentosHistorial,
+  enCorreccion,
+  rondaPrep,
   pending,
+  subiendo,
   onSubir,
   onEliminar,
 }: {
   protocolo: ProtocoloCompleto;
   documentos: DocumentoRow[];
+  documentosHistorial: DocumentoRow[];
+  /** El investigador corrige tras un acta con observaciones. */
+  enCorreccion: boolean;
+  /** Ronda a la que pertenece lo que se suba ahora. */
+  rondaPrep: number;
   pending: boolean;
+  subiendo: string | null;
   onSubir: (tipo: TipoDocumento, file: File, etiqueta?: string) => void;
   onEliminar: (documentoId: string) => void;
 }) {
   const subidosPorTipo = new Map(documentos.map((d) => [d.tipo_documento_id, d]));
+  // Versión inmediata anterior de cada tipo (el historial viene de más
+  // reciente a más antiguo).
+  const anteriorPorTipo = new Map<string, DocumentoRow>();
+  for (const d of documentosHistorial) {
+    if (!anteriorPorTipo.has(d.tipo_documento_id)) {
+      anteriorPorTipo.set(d.tipo_documento_id, d);
+    }
+  }
   const anexos = documentos.filter((d) => d.tipo_documento_id === "anexo");
   const obligatorios = documentosObligatorios({
     tipo_investigacion_id: protocolo.tipo_investigacion_id ?? "clinica",
@@ -1087,10 +1207,19 @@ function PasoDocumentos({
     <div className="space-y-6">
       <div>
         <h2 className="text-display-2">4. Documentos del protocolo</h2>
-        <p className="mt-1 text-sm text-ink-500">
-          Sube cada documento en formato PDF o Word (máx. 25 MB). Los marcados con asterisco son
-          obligatorios según las características que indicaste en el paso 1.
-        </p>
+        {enCorreccion ? (
+          <p className="mt-1 text-sm text-ink-500">
+            Sube la <strong>versión corregida</strong> de los documentos que
+            cambien (PDF o Word, máx. 25 MB). La versión que el comité ya evaluó
+            se conserva en el expediente como historial; los documentos que no
+            cambian no necesitan volver a subirse.
+          </p>
+        ) : (
+          <p className="mt-1 text-sm text-ink-500">
+            Sube cada documento en formato PDF o Word (máx. 25 MB). Los marcados con asterisco son
+            obligatorios según las características que indicaste en el paso 1.
+          </p>
+        )}
       </div>
 
       <div className="space-y-3">
@@ -1108,9 +1237,13 @@ function PasoDocumentos({
               key={tipo}
               tipo={tipo}
               subido={subido}
+              anterior={anteriorPorTipo.get(tipo)}
               esObligatorio={esObligatorio}
               notaNoObligatorio={notaNoObligatorio}
+              enCorreccion={enCorreccion}
+              rondaPrep={rondaPrep}
               pending={pending}
+              subiendo={subiendo === tipo}
               onSubir={onSubir}
               onEliminar={onEliminar}
             />
@@ -1120,7 +1253,10 @@ function PasoDocumentos({
 
       <AnexosSection
         anexos={anexos}
+        enCorreccion={enCorreccion}
+        rondaPrep={rondaPrep}
         pending={pending}
+        subiendo={subiendo === "anexo"}
         onSubir={onSubir}
         onEliminar={onEliminar}
       />
@@ -1130,12 +1266,18 @@ function PasoDocumentos({
 
 function AnexosSection({
   anexos,
+  enCorreccion,
+  rondaPrep,
   pending,
+  subiendo,
   onSubir,
   onEliminar,
 }: {
   anexos: DocumentoRow[];
+  enCorreccion: boolean;
+  rondaPrep: number;
   pending: boolean;
+  subiendo: boolean;
   onSubir: (tipo: TipoDocumento, file: File, etiqueta?: string) => void;
   onEliminar: (id: string) => void;
 }) {
@@ -1151,29 +1293,44 @@ function AnexosSection({
 
       {anexos.length > 0 && (
         <ul className="mt-3 space-y-2">
-          {anexos.map((a) => (
-            <li
-              key={a.id}
-              className="flex items-center justify-between gap-3 rounded border border-ink-200 bg-white px-3 py-2"
-            >
-              <div className="min-w-0">
-                <div className="truncate text-sm text-ink-900">
-                  {a.etiqueta || "Anexo"}
-                </div>
-                <div className="truncate font-mono text-xs text-ink-500">
-                  {a.nombre_original} · {(a.tamano_bytes / 1024 / 1024).toFixed(2)} MB
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => onEliminar(a.id)}
-                disabled={pending}
-                className="shrink-0 text-xs text-bad hover:underline disabled:opacity-50"
+          {anexos.map((a) => {
+            // Un anexo de una ronda ya evaluada es parte del expediente.
+            const deEstaRonda = !enCorreccion || a.ronda === rondaPrep;
+            return (
+              <li
+                key={a.id}
+                className="flex items-center justify-between gap-3 rounded border border-ink-200 bg-white px-3 py-2"
               >
-                Eliminar
-              </button>
-            </li>
-          ))}
+                <div className="min-w-0">
+                  <div className="truncate text-sm text-ink-900">
+                    {a.etiqueta || "Anexo"}
+                    {enCorreccion && deEstaRonda && (
+                      <span className="ml-2 rounded-full bg-good-soft px-2 py-0.5 text-[11px] font-medium text-good">
+                        Nuevo · ronda {rondaPrep}
+                      </span>
+                    )}
+                  </div>
+                  <div className="truncate font-mono text-xs text-ink-500">
+                    {a.nombre_original} · {(a.tamano_bytes / 1024 / 1024).toFixed(2)} MB
+                  </div>
+                </div>
+                {deEstaRonda ? (
+                  <button
+                    type="button"
+                    onClick={() => onEliminar(a.id)}
+                    disabled={pending}
+                    className="shrink-0 text-xs text-bad hover:underline disabled:opacity-50"
+                  >
+                    {enCorreccion ? "Quitar" : "Eliminar"}
+                  </button>
+                ) : (
+                  <span className="shrink-0 text-xs text-ink-400">
+                    Evaluado en ronda {a.ronda}
+                  </span>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
 
@@ -1186,45 +1343,87 @@ function AnexosSection({
           disabled={pending}
           className="flex-1 rounded-md border border-ink-300 bg-white px-3 py-2 text-sm text-ink-900 placeholder:text-ink-400 disabled:opacity-50"
         />
-        <label className="btn-secondary cursor-pointer whitespace-nowrap text-xs">
-          {pending ? "Subiendo..." : "+ Agregar anexo"}
-          <input
-            type="file"
-            accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            hidden
-            disabled={pending}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) {
-                onSubir("anexo", file, etiqueta.trim() || undefined);
-                setEtiqueta("");
-              }
-              e.target.value = "";
-            }}
-          />
-        </label>
+        <BotonArchivo
+          etiqueta="+ Agregar anexo"
+          subiendo={subiendo}
+          deshabilitado={pending}
+          onArchivo={(file) => {
+            onSubir("anexo", file, etiqueta.trim() || undefined);
+            setEtiqueta("");
+          }}
+        />
       </div>
     </div>
+  );
+}
+
+/** Botón de selección de archivo con indicador de subida. */
+function BotonArchivo({
+  etiqueta,
+  subiendo,
+  deshabilitado,
+  onArchivo,
+}: {
+  etiqueta: string;
+  subiendo: boolean;
+  deshabilitado: boolean;
+  onArchivo: (file: File) => void;
+}) {
+  return (
+    <label
+      aria-busy={subiendo}
+      className={`btn-secondary whitespace-nowrap text-xs ${
+        deshabilitado ? "pointer-events-none opacity-50" : "cursor-pointer"
+      }`}
+    >
+      {subiendo && <Spinner className="h-3.5 w-3.5" />}
+      {subiendo ? "Subiendo…" : etiqueta}
+      <input
+        type="file"
+        accept={ACEPTA_ARCHIVOS}
+        hidden
+        disabled={deshabilitado}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) onArchivo(file);
+          e.target.value = "";
+        }}
+      />
+    </label>
   );
 }
 
 function DocumentoRowComp({
   tipo,
   subido,
+  anterior,
   esObligatorio,
   notaNoObligatorio,
+  enCorreccion,
+  rondaPrep,
   pending,
+  subiendo,
   onSubir,
   onEliminar,
 }: {
   tipo: TipoDocumento;
   subido: DocumentoRow | undefined;
+  /** Versión anterior conservada (solo si la vigente la sustituyó). */
+  anterior: DocumentoRow | undefined;
   esObligatorio: boolean;
   notaNoObligatorio?: string;
+  enCorreccion: boolean;
+  rondaPrep: number;
   pending: boolean;
+  subiendo: boolean;
   onSubir: (tipo: TipoDocumento, file: File) => void;
   onEliminar: (id: string) => void;
 }) {
+  // En corrección: ¿la versión vigente ya es la corregida (de esta ronda)?
+  const esVersionNueva = enCorreccion && !!subido && subido.ronda === rondaPrep;
+  // Vigente de una ronda anterior: el comité ya la evaluó → no se borra.
+  const yaEvaluado = enCorreccion && !!subido && !esVersionNueva;
+
   return (
     <div
       className={`rounded-md border p-4 transition ${
@@ -1237,7 +1436,7 @@ function DocumentoRowComp({
     >
       <div className="flex items-start justify-between gap-4">
         <div className="flex-1">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span
               className={`flex h-5 w-5 items-center justify-center rounded-full text-xs ${
                 subido
@@ -1258,6 +1457,16 @@ function DocumentoRowComp({
                 </span>
               )}
             </div>
+            {esVersionNueva && (
+              <span className="rounded-full bg-good-soft px-2 py-0.5 text-[11px] font-medium text-good">
+                Versión corregida · ronda {rondaPrep}
+              </span>
+            )}
+            {yaEvaluado && subido && (
+              <span className="rounded-full bg-ink-100 px-2 py-0.5 text-[11px] font-medium text-ink-600">
+                Evaluado en ronda {subido.ronda}
+              </span>
+            )}
           </div>
           <p className="ml-7 mt-1 text-xs text-ink-500">{DESCRIPCION_DOCUMENTO[tipo]}</p>
           {subido && (
@@ -1268,32 +1477,56 @@ function DocumentoRowComp({
               </span>
             </div>
           )}
+          {esVersionNueva && anterior && (
+            <p className="ml-7 mt-1 text-xs text-ink-500">
+              Se conserva la versión anterior:{" "}
+              <a
+                href={`/api/documentos/${anterior.id}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-mono text-accent hover:underline"
+              >
+                {anterior.nombre_original}
+              </a>{" "}
+              (ronda {anterior.ronda}).
+            </p>
+          )}
         </div>
 
         <div className="flex shrink-0 flex-col items-end gap-2">
-          {subido ? (
-            <button
-              onClick={() => onEliminar(subido.id)}
-              disabled={pending}
-              className="text-xs text-bad hover:underline disabled:opacity-50"
-            >
-              Reemplazar / eliminar
-            </button>
-          ) : (
-            <label className="btn-secondary cursor-pointer text-xs">
-              {pending ? "Subiendo..." : "Subir archivo"}
-              <input
-                type="file"
-                accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                hidden
-                disabled={pending}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) onSubir(tipo, file);
-                  e.target.value = "";
-                }}
+          {!subido && (
+            <BotonArchivo
+              etiqueta="Subir archivo"
+              subiendo={subiendo}
+              deshabilitado={pending}
+              onArchivo={(file) => onSubir(tipo, file)}
+            />
+          )}
+          {subido && yaEvaluado && (
+            <BotonArchivo
+              etiqueta="Subir versión corregida"
+              subiendo={subiendo}
+              deshabilitado={pending}
+              onArchivo={(file) => onSubir(tipo, file)}
+            />
+          )}
+          {subido && !yaEvaluado && (
+            <>
+              <BotonArchivo
+                etiqueta="Reemplazar"
+                subiendo={subiendo}
+                deshabilitado={pending}
+                onArchivo={(file) => onSubir(tipo, file)}
               />
-            </label>
+              <button
+                type="button"
+                onClick={() => onEliminar(subido.id)}
+                disabled={pending}
+                className="text-xs text-bad hover:underline disabled:opacity-50"
+              >
+                {esVersionNueva ? "Quitar versión nueva" : "Eliminar"}
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -1310,6 +1543,9 @@ function PasoRevisarEnviar({
   coInvestigadores,
   documentos,
   pending,
+  enCorreccion,
+  esMenores,
+  rondaPrep,
   onEnviar,
   onIr,
 }: {
@@ -1317,9 +1553,15 @@ function PasoRevisarEnviar({
   coInvestigadores: CoInvestigadorRow[];
   documentos: DocumentoRow[];
   pending: boolean;
+  enCorreccion: boolean;
+  esMenores: boolean;
+  rondaPrep: number;
   onEnviar: () => void;
   onIr: (p: Paso) => void;
 }) {
+  // Confirmación dentro de la página (antes: cuadro confirm() del navegador).
+  const [confirmando, setConfirmando] = useState(false);
+  const hayVersionNueva = documentos.some((d) => d.ronda === rondaPrep);
   const obligatorios = documentosObligatorios({
     tipo_investigacion_id: protocolo.tipo_investigacion_id ?? "clinica",
     involucra_humanos: protocolo.involucra_humanos,
@@ -1352,17 +1594,22 @@ function PasoRevisarEnviar({
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-display-2">5. Revisar y enviar</h2>
+        <h2 className="text-display-2">
+          {enCorreccion ? "5. Revisar y enviar correcciones" : "5. Revisar y enviar"}
+        </h2>
         <p className="mt-1 text-sm text-ink-500">
-          Confirma que toda la información es correcta antes de enviar al CEICS. Después del envío,
-          el protocolo entrará en evaluación y no podrás editarlo.
+          {enCorreccion
+            ? esMenores
+              ? "Confirma que atendiste cada observación del acta. Al enviar, el CEICS revisará tus correcciones y emitirá el acta final."
+              : `Confirma que atendiste cada observación del acta. Al enviar inicia la ronda ${rondaPrep}: el comité evaluará de nuevo el protocolo con la versión corregida.`
+            : "Confirma que toda la información es correcta antes de enviar al CEICS. Después del envío, el protocolo entrará en evaluación y no podrás editarlo."}
         </p>
       </div>
 
       <section className="space-y-2">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-semibold text-ink-700">Datos del proyecto</h3>
-          <button onClick={() => onIr(1)} className="text-xs text-[var(--accent)] hover:underline">
+          <button onClick={() => onIr(1)} className="text-xs text-accent hover:underline">
             Editar
           </button>
         </div>
@@ -1396,7 +1643,7 @@ function PasoRevisarEnviar({
       <section className="space-y-2">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-semibold text-ink-700">Detalles clínicos</h3>
-          <button onClick={() => onIr(2)} className="text-xs text-[var(--accent)] hover:underline">
+          <button onClick={() => onIr(2)} className="text-xs text-accent hover:underline">
             Editar
           </button>
         </div>
@@ -1427,7 +1674,7 @@ function PasoRevisarEnviar({
             Equipo ({coInvestigadores.length} co-investigador
             {coInvestigadores.length === 1 ? "" : "es"})
           </h3>
-          <button onClick={() => onIr(3)} className="text-xs text-[var(--accent)] hover:underline">
+          <button onClick={() => onIr(3)} className="text-xs text-accent hover:underline">
             Editar
           </button>
         </div>
@@ -1452,7 +1699,7 @@ function PasoRevisarEnviar({
           <h3 className="text-sm font-semibold text-ink-700">
             Documentos ({documentos.length} subido{documentos.length === 1 ? "" : "s"})
           </h3>
-          <button onClick={() => onIr(4)} className="text-xs text-[var(--accent)] hover:underline">
+          <button onClick={() => onIr(4)} className="text-xs text-accent hover:underline">
             Editar
           </button>
         </div>
@@ -1481,37 +1728,74 @@ function PasoRevisarEnviar({
 
       {!todoListo && (
         <div className="rounded-md border border-warn/20 bg-warn-soft px-4 py-3 text-sm text-warn">
-          {!datosCompletos && <div>⚠ Faltan datos en el paso 1.</div>}
-          {!clinicosCompletos && <div>⚠ Faltan datos clínicos en el paso 2.</div>}
+          {!datosCompletos && <div>Faltan datos en el paso 1.</div>}
+          {!clinicosCompletos && <div>Faltan datos clínicos en el paso 2.</div>}
           {faltantes.length > 0 && (
             <div>
-              ⚠ Faltan documentos obligatorios:{" "}
+              Faltan documentos obligatorios:{" "}
               {faltantes.map((t) => ETIQUETAS_DOCUMENTO[t]).join(", ")}
             </div>
           )}
         </div>
       )}
 
-      <div className="flex justify-end gap-3">
-        <Link href="/dashboard" className="btn-secondary">
-          Guardar y volver al dashboard
-        </Link>
-        <button
-          onClick={() => {
-            if (
-              confirm(
-                "Una vez enviado, el protocolo entra en evaluación del CEICS y no podrás editarlo. ¿Continuar?",
-              )
-            ) {
-              onEnviar();
-            }
-          }}
-          disabled={pending || !todoListo}
-          className="btn-primary disabled:opacity-50"
+      {enCorreccion && todoListo && !hayVersionNueva && (
+        <Aviso tono="info" titulo="No has subido ninguna versión corregida">
+          Si las observaciones del acta pedían cambios en algún documento, súbelo
+          en el paso 4 antes de enviar. Si solo cambiaste datos capturados en
+          los pasos 1 a 3, puedes continuar.
+        </Aviso>
+      )}
+
+      {confirmando ? (
+        <Aviso
+          tono="aviso"
+          titulo={
+            enCorreccion
+              ? "¿Enviar tus correcciones al CEICS?"
+              : "¿Enviar el protocolo al CEICS?"
+          }
+          acciones={
+            <>
+              <button
+                type="button"
+                onClick={onEnviar}
+                disabled={pending}
+                aria-busy={pending}
+                className="btn-primary"
+              >
+                {pending && <Spinner />}
+                {pending ? "Enviando…" : "Sí, enviar"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmando(false)}
+                disabled={pending}
+                className="btn-secondary"
+              >
+                Seguir revisando
+              </button>
+            </>
+          }
         >
-          {pending ? "Enviando..." : "Enviar al CEICS →"}
-        </button>
-      </div>
+          Una vez enviado, el protocolo entra en evaluación del CEICS y ya no
+          podrás editarlo. Se avisará por correo al comité y recibirás un acuse.
+        </Aviso>
+      ) : (
+        <div className="flex justify-end gap-3">
+          <Link href="/dashboard" className="btn-secondary">
+            Guardar y volver a Mis protocolos
+          </Link>
+          <button
+            type="button"
+            onClick={() => setConfirmando(true)}
+            disabled={pending || !todoListo}
+            className="btn-primary"
+          >
+            {enCorreccion ? "Enviar correcciones al CEICS →" : "Enviar al CEICS →"}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

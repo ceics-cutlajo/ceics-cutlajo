@@ -25,7 +25,50 @@ export type NotificacionPresidenteInput = {
   resumenVoto: string;
   ganador: string;
   emailPresidente: string;
+  /** Ronda cuya votación cerró; desde la 2 se menciona en asunto y cuerpo. */
+  ronda?: number;
+  /**
+   * Motivo del aviso. Por omisión, "cierre_votacion" (el comité terminó de
+   * votar). "correcciones_menores": el investigador envió correcciones a
+   * observaciones menores y corresponde ratificarlas (carril sin votación);
+   * antes ese aviso salía con el texto de "el comité cerró la votación".
+   */
+  variante?: "cierre_votacion" | "correcciones_menores";
+  /** Saludo cuando el destinatario no es Presidencia (firma por delegación). */
+  saludo?: string;
 };
+
+function textosPresidencia(i: NotificacionPresidenteInput): {
+  asunto: string;
+  titulo: string;
+  saludo: string;
+  intro: string;
+  etiquetaBloque: string;
+  cierre: string;
+} {
+  const saludo = i.saludo ?? "Estimado/a Presidente del CEICS";
+  if (i.variante === "correcciones_menores") {
+    return {
+      asunto: `Correcciones recibidas — protocolo ${i.claveProtocolo} listo para ratificar`,
+      titulo: "Correcciones listas para ratificar",
+      saludo,
+      intro:
+        "el Investigador Principal envió sus correcciones a las observaciones menores del siguiente protocolo:",
+      etiquetaBloque: "Acción pendiente",
+      cierre:
+        "Por favor revisa las correcciones en la plataforma y, si proceden, ratifícalas para emitir el acta final de aprobación.",
+    };
+  }
+  return {
+    asunto: `Protocolo ${i.claveProtocolo} listo para tu dictamen presidencial${sufijoRonda(i.ronda)}`,
+    titulo: "Protocolo listo para tu dictamen",
+    saludo,
+    intro: `el comité acaba de cerrar la votación${sufijoRonda(i.ronda)} sobre el siguiente protocolo:`,
+    etiquetaBloque: "Resultado del comité",
+    cierre:
+      "Por favor revisa el protocolo en la plataforma y emite tu dictamen final.",
+  };
+}
 
 export async function notificarPresidente(
   input: NotificacionPresidenteInput,
@@ -44,7 +87,7 @@ export async function notificarPresidente(
   const destinatario = overrideTo && overrideTo.length > 0
     ? overrideTo
     : input.emailPresidente;
-  const subject = `Protocolo ${input.claveProtocolo} listo para tu dictamen presidencial`;
+  const subject = textosPresidencia(input).asunto;
 
   try {
     const r = await fetch(RESEND_API_URL, {
@@ -92,21 +135,21 @@ const ETIQUETA_GANADOR: Record<string, string> = {
 
 function construirTexto(i: NotificacionPresidenteInput): string {
   const linkProtocolo = `${BASE_URL_PUBLICO}/presidencia/dictamen/${i.protocoloId}`;
+  const t = textosPresidencia(i);
   return [
-    `Estimado/a Presidente del CEICS,`,
+    `${t.saludo},`,
     ``,
-    `El comité acaba de cerrar la votación sobre el siguiente protocolo:`,
+    `${t.intro.charAt(0).toUpperCase()}${t.intro.slice(1)}`,
     ``,
     `   Clave: ${i.claveProtocolo}`,
     `   Título: ${i.tituloProtocolo}`,
     `   Investigador Principal: ${i.ipNombre}`,
     ``,
-    `Resultado del comité: ${ETIQUETA_GANADOR[i.ganador] ?? i.ganador}`,
+    `${t.etiquetaBloque}: ${ETIQUETA_GANADOR[i.ganador] ?? i.ganador}`,
     ``,
-    `Detalle del voto:`,
     `   ${i.resumenVoto}`,
     ``,
-    `Por favor revisa el protocolo en la plataforma y emite tu dictamen final:`,
+    t.cierre,
     linkProtocolo,
     ``,
     `— Sistema CEICS CUTLAJO`,
@@ -118,6 +161,7 @@ function construirTexto(i: NotificacionPresidenteInput): string {
 function construirHtml(i: NotificacionPresidenteInput): string {
   const linkProtocolo = `${BASE_URL_PUBLICO}/presidencia/dictamen/${i.protocoloId}`;
   const etiquetaGanador = ETIQUETA_GANADOR[i.ganador] ?? i.ganador;
+  const t = textosPresidencia(i);
   const colorGanador =
     i.ganador === "aprobar"
       ? EMAIL_COLORES.exito
@@ -133,11 +177,11 @@ function construirHtml(i: NotificacionPresidenteInput): string {
   <div style="max-width:560px;margin:32px auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.06);">
     <div style="background:${EMAIL_COLORES.encabezado};padding:24px 32px;color:#ffffff;">
       <div style="font-size:11px;letter-spacing:0.12em;text-transform:uppercase;opacity:0.85;">CEICS CUTLAJO</div>
-      <div style="font-size:20px;font-weight:600;margin-top:4px;">Protocolo listo para tu dictamen</div>
+      <div style="font-size:20px;font-weight:600;margin-top:4px;">${escapeHtml(t.titulo)}</div>
     </div>
     <div style="padding:28px 32px;">
       <p style="margin:0 0 16px 0;font-size:15px;line-height:1.6;">
-        Estimado/a Presidente del CEICS, el comité acaba de cerrar la votación sobre el siguiente protocolo:
+        ${escapeHtml(t.saludo)}, ${escapeHtml(t.intro)}
       </p>
       <table style="width:100%;border-collapse:collapse;margin:16px 0;">
         <tr>
@@ -154,12 +198,12 @@ function construirHtml(i: NotificacionPresidenteInput): string {
         </tr>
       </table>
       <div style="margin:20px 0;padding:14px 16px;background:${EMAIL_COLORES.fondo};border-left:4px solid ${colorGanador};border-radius:6px;">
-        <div style="font-size:11px;color:${EMAIL_COLORES.textoSuave};text-transform:uppercase;letter-spacing:0.08em;margin-bottom:4px;">Resultado del comité</div>
+        <div style="font-size:11px;color:${EMAIL_COLORES.textoSuave};text-transform:uppercase;letter-spacing:0.08em;margin-bottom:4px;">${escapeHtml(t.etiquetaBloque)}</div>
         <div style="font-size:16px;font-weight:600;color:${colorGanador};">${escapeHtml(etiquetaGanador)}</div>
         <div style="font-size:13px;color:${EMAIL_COLORES.textoSuave};margin-top:6px;line-height:1.5;">${escapeHtml(i.resumenVoto)}</div>
       </div>
       <p style="margin:24px 0 16px 0;font-size:14px;line-height:1.6;">
-        Por favor revisa el protocolo en la plataforma y emite tu dictamen final.
+        ${escapeHtml(t.cierre)}
       </p>
       <div style="text-align:center;margin:24px 0 8px 0;">
         <a href="${linkProtocolo}" style="display:inline-block;background:${EMAIL_COLORES.cta};color:#ffffff;text-decoration:none;padding:12px 28px;border-radius:8px;font-size:15px;font-weight:500;">
@@ -178,6 +222,11 @@ function construirHtml(i: NotificacionPresidenteInput): string {
   </div>
 </body>
 </html>`;
+}
+
+/** " (ronda 2)" desde la segunda ronda; vacío en la primera. */
+function sufijoRonda(ronda: number | undefined): string {
+  return ronda && ronda > 1 ? ` (ronda ${ronda})` : "";
 }
 
 function escapeHtml(s: string): string {

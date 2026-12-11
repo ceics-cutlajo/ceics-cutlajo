@@ -4,14 +4,25 @@ export function BannerEmitirDictamen({
   protocoloId,
   recomendacion,
   modo = "presidente",
+  variante = "dictamen",
+  oficioPrevio,
 }: {
   protocoloId: string;
   recomendacion: string | null;
   /** "presidente": flujo normal. "delegacion_secretaria": Secretaría firma por COI presidencial. */
   modo?: "presidente" | "delegacion_secretaria";
+  /**
+   * "dictamen": la votación cerró y falta el acta.
+   * "ratificar_menores": el investigador envió correcciones a observaciones
+   * menores y falta la ratificación (no hay nueva votación).
+   */
+  variante?: "dictamen" | "ratificar_menores";
+  /** Oficio del acta que pidió las correcciones (solo en "ratificar_menores"). */
+  oficioPrevio?: string | null;
 }) {
   const etiqueta = etiquetaRecomendacion(recomendacion);
   const esDelegacion = modo === "delegacion_secretaria";
+  const esRatificacion = variante === "ratificar_menores";
   return (
     <section
       className={
@@ -34,12 +45,29 @@ export function BannerEmitirDictamen({
               : "Tienes una acción pendiente como Presidente"}
           </p>
           <h2 className="mt-1 text-display-2">
-            {esDelegacion
-              ? "Protocolo listo para tu dictamen (COI presidencial)"
-              : "Protocolo listo para tu dictamen"}
+            {esRatificacion
+              ? "Correcciones menores por ratificar"
+              : esDelegacion
+                ? "Protocolo listo para tu dictamen (COI presidencial)"
+                : "Protocolo listo para tu dictamen"}
           </h2>
           <p className="mt-2 max-w-2xl text-sm text-ink-700">
-            {esDelegacion ? (
+            {esRatificacion ? (
+              <>
+                El investigador atendió las observaciones menores
+                {oficioPrevio ? (
+                  <>
+                    {" "}
+                    del oficio <strong>{oficioPrevio}</strong>
+                  </>
+                ) : null}{" "}
+                y envió sus correcciones. Revisa abajo la versión corregida de
+                los documentos; si proceden, ratifica para emitir el acta final
+                de aprobación. No se requiere una nueva votación del comité.
+                {esDelegacion &&
+                  " Como el Presidente es el Investigador Principal, te corresponde a ti, como Secretario(a), ratificar por delegación."}
+              </>
+            ) : esDelegacion ? (
               <>
                 El Presidente del CEICS figura como Investigador Principal de
                 este protocolo y declaró conflicto de interés. Conforme al
@@ -62,7 +90,11 @@ export function BannerEmitirDictamen({
           href={`/presidencia/dictamen/${protocoloId}`}
           className="btn-primary self-start whitespace-nowrap"
         >
-          {esDelegacion ? "Emitir como Secretaría →" : "Emitir dictamen →"}
+          {esRatificacion
+            ? "Revisar y ratificar →"
+            : esDelegacion
+              ? "Emitir como Secretaría →"
+              : "Emitir dictamen →"}
         </Link>
       </div>
     </section>

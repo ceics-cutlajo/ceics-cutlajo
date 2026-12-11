@@ -29,6 +29,13 @@ import {
 import { formatearErrorZodClinico } from "./errores";
 import { notificarPresidente } from "@/lib/email/notificar-presidente";
 import { obtenerPresidente } from "@/lib/evaluaciones/queries";
+import {
+  construirActualizacionNuevaRonda,
+  derivarTipoRonda,
+  parsearObservacionesActa,
+  puedeEliminarDocumento,
+  rondaEnPreparacion,
+} from "@/lib/reevaluacion/reglas";
 
 export type ActionResult<T = void> =
   | { ok: true; data?: T }
@@ -83,6 +90,62 @@ async function verificarPropiedadEditable(
     estado: prot.estado,
     rondaActual: (prot.ronda_actual as number | null) ?? 1,
   };
+}
+
+type AdminClient = ReturnType<typeof createAdminClient>;
+
+/** Acta más reciente del protocolo: la que planteó las observaciones a atender. */
+async function obtenerActaVigente(admin: AdminClient, protocoloId: string) {
+  const { data } = await admin
+    .from("actas")
+    .select("numero_oficio, resolucion, observaciones, ronda")
+    .eq("protocolo_id", protocoloId)
+    .order("ronda", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  return data as {
+    numero_oficio: string;
+    resolucion: string;
+    observaciones: string | null;
+    ronda: number;
+  } | null;
+}
+
+/** Nombre completo y correo de un usuario (para saludos y acuses). */
+async function obtenerNombreYCorreo(
+  admin: AdminClient,
+  usuarioId: string,
+): Promise<{ nombre: string; email: string | null }> {
+  const { data } = await admin
+    .from("usuarios")
+    .select("nombre, apellido_paterno, apellido_materno, email")
+    .eq("id", usuarioId)
+    .maybeSingle();
+  if (!data) return { nombre: "Investigador", email: null };
+  return {
+    nombre:
+      `${data.nombre} ${data.apellido_paterno}${data.apellido_materno ? " " + data.apellido_materno : ""}`.trim(),
+    email: (data.email as string | null) ?? null,
+  };
+}
+
+/**
+ * Deja en la bitácora que un correo no salió. La descripción no lleva correos
+ * (el historial es visible para el investigador); el detalle va en `datos`.
+ */
+async function registrarNotificacionFallida(
+  admin: AdminClient,
+  protocoloId: string,
+  descripcion: string,
+  datos: Record<string, unknown>,
+) {
+  const { error } = await admin.from("protocolo_eventos").insert({
+    protocolo_id: protocoloId,
+    tipo: "notificacion_fallida",
+    descripcion,
+    datos,
+  });
+  if (error) console.error("[bitácora] notificacion_fallida:", error.message);
 }
 
 // ============================================================
@@ -320,27 +383,25 @@ export async function subirDocumentoAction(
   // reenviar), no a la actual — así no sobrescribe la versión de la ronda
   // previa, que se conserva como historial. Alinea con `nuevaRonda` de
   // enviarProtocoloAction (que incrementa ronda_actual al reenviar).
-  const rondaDoc =
-    check.estado === "observaciones" || check.estado === "aprobado_con_observaciones"
-      ? check.rondaActual + 1
-      : check.rondaActual;
+  const rondaDoc = rondaEnPreparacion(check.estado, check.rondaActual);
 
   // Los anexos son acumulativos (varios por ronda). Los tipos fijos se
   // reemplazan: si ya hay uno de este tipo EN ESTA MISMA RONDA, se sustituye
   // (las versiones de rondas anteriores se conservan intactas).
+  //
+  // El archivo anterior de la misma ronda se retira HASTA que el nuevo quedó
+  // guardado y registrado (antes se borraba primero: si la subida fallaba, el
+  // investigador se quedaba sin ninguno de los dos).
+  let existente: { id: string; storage_path: string } | null = null;
   if (tipo !== TIPO_ANEXO) {
-    const { data: existente } = await admin
+    const { data } = await admin
       .from("protocolo_documentos")
       .select("id, storage_path")
       .eq("protocolo_id", protocoloId)
       .eq("tipo_documento_id", tipo)
       .eq("ronda", rondaDoc)
       .maybeSingle();
-
-    if (existente) {
-      await admin.storage.from(BUCKET).remove([existente.storage_path]);
-      await admin.from("protocolo_documentos").delete().eq("id", existente.id);
-    }
+    existente = data ?? null;
   }
 
   // Subir a Storage — path por ronda: {protocolo}/r{ronda}/{tipo}-{ts}.{ext}
@@ -359,27 +420,46 @@ export async function subirDocumentoAction(
     return { ok: false, error: "Error al subir: " + errorUpload.message };
   }
 
-  // Registrar metadata
-  const { data: doc, error: errorDoc } = await admin
-    .from("protocolo_documentos")
-    .insert({
-      protocolo_id: protocoloId,
-      tipo_documento_id: tipo,
-      nombre_original: file.name,
-      storage_path: storagePath,
-      mime_type: file.type,
-      tamano_bytes: file.size,
-      ronda: rondaDoc,
-      etiqueta: tipo === TIPO_ANEXO ? (etiqueta ?? "Anexo") : null,
-      uploaded_by: check.usuarioId,
-    })
-    .select("id")
-    .single();
+  // Registrar metadata. Si ya había un archivo de este tipo en esta ronda, se
+  // actualiza su registro en un solo paso (el índice único por tipo y ronda
+  // no admite dos filas) y después se retira el archivo anterior.
+  const { data: doc, error: errorDoc } = existente
+    ? await admin
+        .from("protocolo_documentos")
+        .update({
+          nombre_original: file.name,
+          storage_path: storagePath,
+          mime_type: file.type,
+          tamano_bytes: file.size,
+          uploaded_at: new Date().toISOString(),
+          uploaded_by: check.usuarioId,
+        })
+        .eq("id", existente.id)
+        .select("id")
+        .single()
+    : await admin
+        .from("protocolo_documentos")
+        .insert({
+          protocolo_id: protocoloId,
+          tipo_documento_id: tipo,
+          nombre_original: file.name,
+          storage_path: storagePath,
+          mime_type: file.type,
+          tamano_bytes: file.size,
+          ronda: rondaDoc,
+          etiqueta: tipo === TIPO_ANEXO ? (etiqueta ?? "Anexo") : null,
+          uploaded_by: check.usuarioId,
+        })
+        .select("id")
+        .single();
 
   if (errorDoc || !doc) {
-    // Rollback del storage
+    // Rollback del storage (el archivo anterior, si había, sigue intacto)
     await admin.storage.from(BUCKET).remove([storagePath]);
     return { ok: false, error: errorDoc?.message ?? "Error al registrar documento." };
+  }
+  if (existente) {
+    await admin.storage.from(BUCKET).remove([existente.storage_path]);
   }
 
   await admin.from("protocolo_eventos").insert({
@@ -387,7 +467,13 @@ export async function subirDocumentoAction(
     tipo: "documento_subido",
     descripcion: `Documento "${tipo}" subido: ${file.name}`,
     actor_id: check.usuarioId,
-    datos: { tipo_documento: tipo, nombre: file.name, tamano: file.size },
+    datos: {
+      tipo_documento: tipo,
+      nombre: file.name,
+      tamano: file.size,
+      ronda: rondaDoc,
+      reemplazo: existente !== null,
+    },
   });
 
   revalidatePath(`/protocolo/${protocoloId}/editar`);
@@ -404,12 +490,30 @@ export async function eliminarDocumentoAction(
   const admin = createAdminClient();
   const { data: doc } = await admin
     .from("protocolo_documentos")
-    .select("storage_path, tipo_documento_id")
+    .select("storage_path, tipo_documento_id, ronda")
     .eq("id", documentoId)
     .eq("protocolo_id", protocoloId)
     .single();
 
   if (!doc) return { ok: false, error: "Documento no encontrado." };
+
+  // Lo que el comité ya evaluó forma parte del expediente: solo se puede
+  // quitar un documento de la ronda que se está preparando. (Antes, al
+  // corregir tras un acta con observaciones, "Reemplazar / eliminar" borraba
+  // para siempre la versión que el comité había revisado.)
+  if (
+    !puedeEliminarDocumento(
+      check.estado,
+      check.rondaActual,
+      doc.ronda as number | null,
+    )
+  ) {
+    return {
+      ok: false,
+      error:
+        "Este documento ya fue evaluado por el comité y se conserva en el expediente. Sube la versión corregida; la anterior queda como historial.",
+    };
+  }
 
   await admin.storage.from(BUCKET).remove([doc.storage_path]);
   const { error } = await admin
@@ -454,11 +558,18 @@ export async function enviarCorreccionesMenoresAction(
   }
 
   const admin = createAdminClient();
-  const nuevaRonda = check.rondaActual + 1;
+  // Abrir ronda: mismos reinicios que cualquier otra ronda nueva (fecha del
+  // envío vigente, aviso a Presidencia y recomendación de la ronda anterior).
+  const cambios = construirActualizacionNuevaRonda({
+    rondaPrevia: check.rondaActual,
+    ahoraIso: new Date().toISOString(),
+    estadoDestino: "correcciones_menores",
+  });
+  const nuevaRonda = cambios.ronda_actual;
 
   const { data: actualizado, error } = await admin
     .from("protocolos")
-    .update({ estado: "correcciones_menores", ronda_actual: nuevaRonda })
+    .update(cambios)
     .eq("id", protocoloId)
     .eq("estado", "aprobado_con_observaciones")
     .select("id, clave, titulo")
@@ -479,37 +590,110 @@ export async function enviarCorreccionesMenoresAction(
     datos: { ronda: nuevaRonda },
   });
 
-  // Avisar a Presidencia (fail-soft: no revertimos el envío si el correo falla).
+  // Avisos (fail-soft: el envío no se revierte si un correo falla, pero el
+  // fallo queda en la bitácora — antes se perdía en silencio).
   try {
+    const { enviarConReintento, pausa, PAUSA_ENTRE_CORREOS_MS } = await import(
+      "@/lib/email/throttle"
+    );
+    const ip = await obtenerNombreYCorreo(admin, check.usuarioId);
     const presidente = await obtenerPresidente();
-    if (presidente?.email) {
-      const { data: ip } = await admin
-        .from("usuarios")
-        .select("nombre, apellido_paterno, apellido_materno")
-        .eq("id", check.usuarioId)
+
+    // Quién ratifica: Presidencia; si el Presidente es el propio investigador
+    // (conflicto de interés), firma la Secretaría por delegación y es a ella
+    // a quien hay que avisar.
+    let destino: { email: string; saludo?: string; rol: string } | null =
+      presidente?.email
+        ? { email: presidente.email, rol: "presidente" }
+        : null;
+    if (presidente && presidente.id === check.usuarioId) {
+      const { data: sec } = await admin
+        .from("usuario_roles")
+        .select("usuarios:usuario_id(email)")
+        .eq("rol", "comite_secretario")
+        .limit(1)
         .maybeSingle();
-      const ipNombre = ip
-        ? `${ip.nombre} ${ip.apellido_paterno}${ip.apellido_materno ? " " + ip.apellido_materno : ""}`.trim()
-        : "Investigador";
-      await notificarPresidente({
+      const emailSec = (sec?.usuarios as unknown as { email: string } | null)?.email;
+      if (emailSec) {
+        destino = {
+          email: emailSec,
+          saludo: "Estimado/a Secretario(a) del CEICS",
+          rol: "secretaria_delegacion",
+        };
+      }
+    }
+
+    if (destino) {
+      const emailDestino = destino.email;
+      const saludo = destino.saludo;
+      const r = await enviarConReintento(() =>
+        notificarPresidente({
+          protocoloId,
+          claveProtocolo: actualizado.clave ?? "(sin clave)",
+          tituloProtocolo: actualizado.titulo,
+          ipNombre: ip.nombre,
+          resumenVoto:
+            "El investigador atendió las observaciones menores y envió sus correcciones.",
+          ganador: "Ratificar correcciones menores (sin nueva votación del comité)",
+          emailPresidente: emailDestino,
+          ronda: nuevaRonda,
+          variante: "correcciones_menores",
+          saludo,
+        }),
+      );
+      if (!r.ok) {
+        console.error("[enviarCorreccionesMenoresAction] aviso de ratificación:", r.error);
+        await registrarNotificacionFallida(
+          admin,
+          protocoloId,
+          "No se pudo enviar por correo el aviso de que hay correcciones listas para ratificar.",
+          { destino: destino.rol, error: r.error, ronda: nuevaRonda },
+        );
+      }
+    } else {
+      await registrarNotificacionFallida(
+        admin,
         protocoloId,
-        claveProtocolo: actualizado.clave ?? "(sin clave)",
-        tituloProtocolo: actualizado.titulo,
-        ipNombre,
-        resumenVoto:
-          "El investigador atendió las observaciones menores y envió sus correcciones.",
-        ganador: "Ratificar correcciones menores (sin nueva votación del comité)",
-        emailPresidente: presidente.email,
-      });
+        "No hay un destinatario configurado para avisar de las correcciones listas para ratificar.",
+        { destino: "presidente", ronda: nuevaRonda },
+      );
+    }
+
+    // Acuse al investigador.
+    if (ip.email) {
+      const emailIp = ip.email;
+      await pausa(PAUSA_ENTRE_CORREOS_MS);
+      const { notificarSometimiento } = await import("@/lib/email/notificar-sometimiento");
+      const r = await enviarConReintento(() =>
+        notificarSometimiento({
+          protocoloId,
+          claveProtocolo: actualizado.clave,
+          tituloProtocolo: actualizado.titulo,
+          ipNombre: ip.nombre,
+          ipEmail: emailIp,
+          variante: "ratificacion_presidencia",
+          ronda: nuevaRonda,
+        }),
+      );
+      if (!r.ok) {
+        console.error("[enviarCorreccionesMenoresAction] acuse:", r.error);
+        await registrarNotificacionFallida(
+          admin,
+          protocoloId,
+          "No se pudo enviar el acuse de recibo de las correcciones por correo al investigador.",
+          { destino: "investigador_acuse", error: r.error, ronda: nuevaRonda },
+        );
+      }
     }
   } catch (e) {
-    console.error("[enviarCorreccionesMenoresAction] notificarPresidente:", e);
+    console.error("[enviarCorreccionesMenoresAction] excepción notificando:", e);
   }
 
   revalidatePath(`/protocolo/${protocoloId}`);
   revalidatePath(`/comite/protocolo/${protocoloId}`);
   revalidatePath(`/presidencia/dictamen/${protocoloId}`);
   revalidatePath("/presidencia");
+  revalidatePath("/comite/bandeja");
   revalidatePath("/dashboard");
   return { ok: true };
 }
@@ -597,18 +781,46 @@ export async function enviarProtocoloAction(
   // conservan como historial). Primer envío (desde borrador) → ronda 1.
   const esReenvio = prot.estado === "observaciones";
   const rondaPrevia = (prot.ronda_actual as number | null) ?? 1;
-  const nuevaRonda = esReenvio ? rondaPrevia + 1 : rondaPrevia;
+  const ahoraIso = new Date().toISOString();
+  // Al abrir una ronda nueva se reinician el aviso a Presidencia y la
+  // recomendación del comité, que pertenecen a la ronda anterior (sin esto,
+  // Presidencia no recibía el aviso de cierre de la ronda 2).
+  const cambios = esReenvio
+    ? construirActualizacionNuevaRonda({
+        rondaPrevia,
+        ahoraIso,
+        estadoDestino: "en_evaluacion_ia",
+      })
+    : { estado: "en_evaluacion_ia", submitted_at: ahoraIso, ronda_actual: rondaPrevia };
+  const nuevaRonda = cambios.ronda_actual;
 
-  const { error } = await admin
+  // Candado: el cambio solo aplica si el protocolo sigue en el estado que
+  // acabamos de leer. Un doble clic (o dos pestañas) ya no abre dos rondas ni
+  // manda los correos dos veces: el segundo intento no encuentra fila.
+  const { data: enviado, error } = await admin
     .from("protocolos")
-    .update({
-      estado: "en_evaluacion_ia",
-      submitted_at: new Date().toISOString(),
-      ronda_actual: nuevaRonda,
-    })
-    .eq("id", protocoloId);
+    .update(cambios)
+    .eq("id", protocoloId)
+    .eq("estado", prot.estado)
+    .select("id")
+    .maybeSingle();
 
   if (error) return { ok: false, error: error.message };
+  if (!enviado) {
+    return {
+      ok: false,
+      error:
+        "Este protocolo ya había sido enviado. Recarga el expediente para ver su estado actual.",
+    };
+  }
+
+  // Contexto de la ronda que se abre (para que los correos digan la verdad:
+  // protocolo nuevo vs. versión corregida, y qué observaciones se atendieron).
+  const actaPrevia = esReenvio ? await obtenerActaVigente(admin, protocoloId) : null;
+  const tipoRonda = derivarTipoRonda(nuevaRonda, actaPrevia?.resolucion);
+  const observacionesPrevias = parsearObservacionesActa(
+    actaPrevia?.observaciones,
+  ).map((o) => o.texto);
 
   await admin.from("protocolo_eventos").insert({
     protocolo_id: protocoloId,
@@ -653,6 +865,8 @@ export async function enviarProtocoloAction(
         tituloProtocolo: j.titulo,
         ipNombre: nombre,
         ipEmail: u.email,
+        variante: esReenvio ? "reevaluacion" : "inicial",
+        ronda: nuevaRonda,
       });
       if (!r.ok) {
         console.error("[enviarProtocoloAction] notificarSometimiento error:", r.error);
@@ -756,6 +970,10 @@ export async function enviarProtocoloAction(
             riesgo,
             destinatarioEmail: m.email,
             destinatarioNombre: `${m.nombre} ${m.apellidoPaterno}`.trim(),
+            ronda: nuevaRonda,
+            tipoRonda,
+            observacionesPrevias,
+            oficioPrevio: actaPrevia?.numero_oficio ?? null,
           }),
         );
         if (!r.ok) {
@@ -769,8 +987,8 @@ export async function enviarProtocoloAction(
         const { error: errEvt } = await admin.from("protocolo_eventos").insert({
           protocolo_id: protocoloId,
           tipo: "notificacion_fallida",
-          descripcion: `No se pudo enviar el aviso de nuevo protocolo por correo a ${fallidos.length} miembro(s) del comité.`,
-          datos: { destino: "comite", fallidos },
+          descripcion: `No se pudo enviar el aviso ${esReenvio ? "de re-evaluación" : "de nuevo protocolo"} por correo a ${fallidos.length} miembro(s) del comité.`,
+          datos: { destino: "comite", fallidos, ronda: nuevaRonda },
         });
         if (errEvt) console.error("[bitácora] notificacion_fallida comité:", errEvt.message);
       }
@@ -780,6 +998,9 @@ export async function enviarProtocoloAction(
   }
 
   revalidatePath(`/protocolo/${protocoloId}`);
+  revalidatePath(`/comite/protocolo/${protocoloId}`);
+  revalidatePath("/comite/bandeja");
+  revalidatePath("/presidencia");
   revalidatePath("/dashboard");
   return { ok: true };
 }
@@ -1015,6 +1236,18 @@ export async function eliminarBorradorAction(
 ): Promise<ActionResult> {
   const check = await verificarPropiedadEditable(protocoloId);
   if (!check.ok) return check;
+
+  // Solo se elimina un BORRADOR. La comprobación va antes de tocar Storage:
+  // antes los archivos se borraban primero y el filtro de estado llegaba
+  // después, así que un protocolo ya dictaminado (con observaciones) perdía
+  // sus documentos aunque el registro no se eliminara.
+  if (check.estado !== "borrador") {
+    return {
+      ok: false,
+      error:
+        "Solo se pueden eliminar borradores. Este protocolo ya fue sometido al CEICS y su expediente se conserva.",
+    };
+  }
 
   const admin = createAdminClient();
 

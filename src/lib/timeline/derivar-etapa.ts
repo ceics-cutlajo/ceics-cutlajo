@@ -12,8 +12,10 @@
  *   6. Dictamen final          (Presidente/Secretario)
  *   7. Acta de aprobación      (terminal)
  *
- * La distinción entre 3 y 5 se infiere de la versión máxima del pre-informe:
- * la regeneración tras observaciones produce version >= 2.
+ * La distinción entre 3 y 5 se toma de la ronda en curso del protocolo
+ * (`ronda_actual`). La versión máxima del pre-informe se conserva como señal
+ * de respaldo, pero se atrasa: al re-someter, la ronda sube de inmediato y el
+ * pre-informe de la nueva ronda aún no existe.
  */
 import type { EstadoProtocolo } from "@/types/domain";
 
@@ -46,11 +48,13 @@ export type SeñalesProtocolo = {
   submitted_at: string | null;
   /** Versión máxima del pre-informe (0 si no hay). >=2 indica que hubo ciclo de observaciones. */
   versionMaxPreInforme: number;
+  /** Ronda en curso (`protocolos.ronda_actual`). Fuente principal de la ronda. */
+  rondaActual?: number | null;
 };
 
 export function derivarTimeline(p: SeñalesProtocolo): TimelineSnapshot {
-  const rondaComite = Math.max(1, p.versionMaxPreInforme || 1);
-  const hubieronCiclos = p.versionMaxPreInforme >= 2;
+  const rondaComite = Math.max(1, p.rondaActual || 0, p.versionMaxPreInforme || 0);
+  const hubieronCiclos = rondaComite >= 2;
   const etapaActual = calcularEtapaActual(p.estado, hubieronCiclos);
 
   // Estados terminales positivos/negativos: etapas 4/5 solo "completadas" si hubo ciclo
@@ -77,7 +81,9 @@ function calcularEtapaActual(
     case "borrador":
       return 1;
     case "en_evaluacion_ia":
-      return 2;
+      // En rondas posteriores el análisis previo forma parte de la
+      // re-validación: no se "regresa" visualmente al paso 2.
+      return hubieronCiclos ? 5 : 2;
     case "en_revision_comite":
       return hubieronCiclos ? 5 : 3;
     case "observaciones":

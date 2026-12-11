@@ -10,6 +10,7 @@ import {
   ETIQUETAS_RIESGO,
 } from "@/lib/protocolos/schemas";
 import { ETIQUETAS_ESTADO } from "@/types/domain";
+import { Info } from "lucide-react";
 
 type Props = {
   protocolo: Pick<
@@ -119,7 +120,7 @@ export function TimelineProtocolo({
 
         {contexto && (
           <div className="mt-3 flex items-start gap-2 rounded-md border border-ink-150 bg-ink-50 px-3 py-2 text-sm text-ink-700">
-            <span aria-hidden className="mt-0.5 text-accent">ℹ</span>
+            <Info aria-hidden size={16} className="mt-0.5 shrink-0 text-accent" />
             <p>{contexto}</p>
           </div>
         )}
@@ -280,11 +281,13 @@ function generarMensajeContextual(
     case "borrador":
       return "Este protocolo está en construcción. Aún no ha sido enviado al CEICS.";
     case "en_evaluacion_ia":
-      return "La inteligencia artificial realizará un pre-análisis del protocolo que los miembros del comité analizarán y validarán manualmente.";
+      return timeline.rondaComite > 1
+        ? `Ronda ${timeline.rondaComite}: el investigador reenvió el protocolo con correcciones. Se prepara el análisis previo de esta nueva versión; al terminar se abre la votación del comité.`
+        : "La inteligencia artificial realizará un pre-análisis del protocolo que los miembros del comité analizarán y validarán manualmente.";
     case "en_revision_comite": {
       const ronda =
         timeline.etapaActual === 5
-          ? `Segunda revisión por el comité (ronda ${timeline.rondaComite}).`
+          ? `Re-evaluación por el comité (ronda ${timeline.rondaComite}) sobre la versión corregida.`
           : "El comité está evaluando el protocolo.";
       if (progreso && progreso.total > 0) {
         return `${ronda} ${progreso.emitidos} de ${progreso.total} miembro${progreso.total === 1 ? "" : "s"} ${progreso.emitidos === 1 ? "ha emitido" : "han emitido"} su voto.`;

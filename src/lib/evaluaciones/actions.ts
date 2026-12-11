@@ -36,10 +36,54 @@ import {
   listarEvaluacionesProtocolo,
 } from "./queries";
 import { notificarPresidente } from "@/lib/email/notificar-presidente";
+import { avisoPresidenciaVigente } from "@/lib/reevaluacion/reglas";
+import { ETIQUETAS_ESTADO, type EstadoProtocolo } from "@/types/domain";
+import type { TipoVoto } from "./types";
 
 export type ActionResult<T = void> =
   | { ok: true; data?: T }
   | { ok: false; error: string };
+
+/**
+ * Qué pasó con la votación después de registrar un voto o de forzar el cierre.
+ * La interfaz lo usa para confirmar la acción con precisión ("tu voto quedó
+ * registrado y con él se completó la votación", "votación cerrada:
+ * recomendación X", "ya estaba cerrada"…).
+ */
+export type ResultadoCierre = {
+  /** La votación de la ronda está cerrada (por esta llamada o por una previa). */
+  cerrada: boolean;
+  motivo: "cerrada" | "ya_cerrada" | "pendiente" | "sin_decisivos";
+  estadoNuevo: string;
+  /** Sentido ganador del conteo; null si no se cerró en esta llamada. */
+  recomendacion: TipoVoto | null;
+  conteo: Record<TipoVoto, number> | null;
+  votoCalidadAplicado: boolean;
+  /** Resultado del correo a Presidencia de "listo para dictamen". */
+  avisoPresidencia: "enviado" | "fallido" | "no_aplica";
+};
+
+export type VotoRegistrado = {
+  evaluacionId: string;
+  voto: TipoVoto;
+  votadoAt: string;
+  cierre: ResultadoCierre;
+};
+
+function cierreSinCambio(
+  motivo: "ya_cerrada" | "pendiente" | "sin_decisivos",
+  estado: string,
+): ResultadoCierre {
+  return {
+    cerrada: motivo === "ya_cerrada",
+    motivo,
+    estadoNuevo: estado,
+    recomendacion: null,
+    conteo: null,
+    votoCalidadAplicado: false,
+    avisoPresidencia: "no_aplica",
+  };
+}
 
 const ROLES_COMITE = ["presidente", "comite_vocal", "comite_secretario"];
 const ESTADO_EN_VOTACION = "en_revision_comite";
@@ -93,7 +137,9 @@ async function verificarProtocoloVotable(
   if (prot.estado !== ESTADO_EN_VOTACION) {
     return {
       ok: false,
-      error: `El protocolo ya no está abierto para votación (estado actual: ${prot.estado}).`,
+      error: `El protocolo ya no está abierto para votación (estado actual: ${
+        ETIQUETAS_ESTADO[prot.estado as EstadoProtocolo] ?? prot.estado
+      }).`,
     };
   }
   return { ok: true, protocolo: prot as ProtocoloEnVotacion };
@@ -105,7 +151,7 @@ async function verificarProtocoloVotable(
 
 export async function registrarEvaluacionAction(
   input: EvaluacionInput,
-): Promise<ActionResult<{ evaluacionId: string }>> {
+): Promise<ActionResult<VotoRegistrado>> {
   const parsed = evaluacionInputSchema.safeParse(input);
   if (!parsed.success) {
     return {
@@ -192,7 +238,7 @@ export async function registrarEvaluacionAction(
       motivo_abstencion: null,
       ronda: rondaActual,
     })
-    .select("id")
+    .select("id, votado_at")
     .single();
   if (errCab || !cabecera) {
     return {
@@ -236,17 +282,27 @@ export async function registrarEvaluacionAction(
       voto_global: votoGlobal,
       voto_sugerido: votoSugerido,
       ajustado_por_evaluador: ajustadoPorEvaluador,
+      ronda: rondaActual,
     },
   });
   if (errEvtVoto) {
     console.error("[bitácora] voto_emitido:", errEvtVoto.message);
   }
 
-  await cerrarYNotificarSiCorresponde(protocoloId, admin, false);
+  const cierre = await cerrarTrasVoto(protocoloId, admin);
 
   revalidatePath(`/comite/protocolo/${protocoloId}`);
   revalidatePath("/comite/bandeja");
-  return { ok: true, data: { evaluacionId: cabecera.id } };
+  revalidatePath("/presidencia");
+  return {
+    ok: true,
+    data: {
+      evaluacionId: cabecera.id,
+      voto: votoGlobal,
+      votadoAt: (cabecera.votado_at as string | null) ?? new Date().toISOString(),
+      cierre,
+    },
+  };
 }
 
 // ============================================================
@@ -255,7 +311,7 @@ export async function registrarEvaluacionAction(
 
 export async function registrarAbstencionCoiAction(
   input: AbstencionCoiInput,
-): Promise<ActionResult<{ evaluacionId: string }>> {
+): Promise<ActionResult<VotoRegistrado>> {
   const parsed = abstencionCoiInputSchema.safeParse(input);
   if (!parsed.success) {
     return {
@@ -307,7 +363,7 @@ export async function registrarAbstencionCoiAction(
         motivo ?? "Investigador Principal del protocolo — abstención obligatoria.",
       ronda: rondaActual,
     })
-    .select("id")
+    .select("id, votado_at")
     .single();
   if (error || !cabecera) {
     return {
@@ -321,16 +377,26 @@ export async function registrarAbstencionCoiAction(
     tipo: "voto_abstencion_coi",
     descripcion: "Abstención obligatoria por conflicto de interés (IP del protocolo).",
     actor_id: user.usuarioId,
+    datos: { ronda: rondaActual },
   });
   if (errEvtAbst) {
     console.error("[bitácora] voto_abstencion_coi:", errEvtAbst.message);
   }
 
-  await cerrarYNotificarSiCorresponde(protocoloId, admin, false);
+  const cierre = await cerrarTrasVoto(protocoloId, admin);
 
   revalidatePath(`/comite/protocolo/${protocoloId}`);
   revalidatePath("/comite/bandeja");
-  return { ok: true, data: { evaluacionId: cabecera.id } };
+  revalidatePath("/presidencia");
+  return {
+    ok: true,
+    data: {
+      evaluacionId: cabecera.id,
+      voto: "abstener",
+      votadoAt: (cabecera.votado_at as string | null) ?? new Date().toISOString(),
+      cierre,
+    },
+  };
 }
 
 // ============================================================
@@ -339,7 +405,7 @@ export async function registrarAbstencionCoiAction(
 
 export async function forzarCierreAction(
   protocoloId: string,
-): Promise<ActionResult<{ ganador: string; estadoNuevo: string }>> {
+): Promise<ActionResult<ResultadoCierre>> {
   const user = await obtenerUsuarioComite();
   if (!user.ok) return user;
   if (!user.esPresidente) {
@@ -351,7 +417,19 @@ export async function forzarCierreAction(
 
   const admin = createAdminClient();
   const check = await verificarProtocoloVotable(admin, protocoloId);
-  if (!check.ok) return check;
+  if (!check.ok) {
+    // Doble clic o dos pestañas: si ya quedó lista para dictamen no es un
+    // error, es la confirmación de que el cierre ya ocurrió.
+    const { data: actual } = await admin
+      .from("protocolos")
+      .select("estado")
+      .eq("id", protocoloId)
+      .maybeSingle();
+    if (actual?.estado === "listo_dictamen") {
+      return { ok: true, data: cierreSinCambio("ya_cerrada", actual.estado) };
+    }
+    return check;
+  }
 
   const evals = await listarEvaluacionesProtocolo(
     protocoloId,
@@ -370,8 +448,30 @@ export async function forzarCierreAction(
     revalidatePath(`/comite/protocolo/${protocoloId}`);
     revalidatePath("/comite/bandeja");
     revalidatePath("/presidencia");
+    revalidatePath(`/presidencia/dictamen/${protocoloId}`);
   }
   return res;
+}
+
+/**
+ * Cierre automático después de un voto. El voto YA quedó guardado: un fallo
+ * aquí no debe convertir la respuesta en error (la persona creería que no
+ * votó). Se registra y se informa como "pendiente".
+ */
+async function cerrarTrasVoto(
+  protocoloId: string,
+  admin: AdminClient,
+): Promise<ResultadoCierre> {
+  try {
+    const res = await cerrarYNotificarSiCorresponde(protocoloId, admin, false);
+    if (res.ok && res.data) return res.data;
+    if (!res.ok) {
+      console.error("[cerrarTrasVoto] cierre automático falló:", res.error);
+    }
+  } catch (e) {
+    console.error("[cerrarTrasVoto] excepción en cierre automático:", e);
+  }
+  return cierreSinCambio("pendiente", ESTADO_EN_VOTACION);
 }
 
 // ============================================================
@@ -382,30 +482,24 @@ async function cerrarYNotificarSiCorresponde(
   protocoloId: string,
   admin: AdminClient,
   forzado: boolean,
-): Promise<ActionResult<{ ganador: string; estadoNuevo: string }>> {
+): Promise<ActionResult<ResultadoCierre>> {
   const { data: prot } = await admin
     .from("protocolos")
     .select(
-      "estado, clave, titulo, investigador_principal_id, notificacion_presidente_at, ronda_actual",
+      "estado, clave, titulo, investigador_principal_id, notificacion_presidente_at, ronda_actual, submitted_at",
     )
     .eq("id", protocoloId)
     .single();
   if (!prot) return { ok: false, error: "Protocolo no encontrado." };
   if (prot.estado !== ESTADO_EN_VOTACION) {
-    return {
-      ok: true,
-      data: { ganador: "(ya cerrado)", estadoNuevo: prot.estado as string },
-    };
+    return { ok: true, data: cierreSinCambio("ya_cerrada", prot.estado as string) };
   }
 
   const rondaActual = (prot.ronda_actual as number | null) ?? 1;
   const miembros = await listarMiembrosElegiblesComite();
   const evals = await listarEvaluacionesProtocolo(protocoloId, rondaActual);
   if (!forzado && evals.length < miembros.length) {
-    return {
-      ok: true,
-      data: { ganador: "(pendiente)", estadoNuevo: prot.estado as string },
-    };
+    return { ok: true, data: cierreSinCambio("pendiente", prot.estado as string) };
   }
 
   const presidente = await obtenerPresidente();
@@ -425,7 +519,7 @@ async function cerrarYNotificarSiCorresponde(
     // o intervención manual del comité.
     return {
       ok: true,
-      data: { ganador: "(sin decisivos)", estadoNuevo: prot.estado as string },
+      data: cierreSinCambio("sin_decisivos", prot.estado as string),
     };
   }
 
@@ -443,8 +537,18 @@ async function cerrarYNotificarSiCorresponde(
   if (errUpd) {
     return { ok: false, error: errUpd.message };
   }
+  const cierre: ResultadoCierre = {
+    cerrada: true,
+    motivo: "cerrada",
+    estadoNuevo,
+    recomendacion: resultado.ganador,
+    conteo: resultado.conteo,
+    votoCalidadAplicado: resultado.voto_calidad_aplicado,
+    avisoPresidencia: "no_aplica",
+  };
   if (!actualizado) {
-    return { ok: true, data: { ganador: resultado.ganador, estadoNuevo } };
+    // Otra petición cerró la votación entre la lectura y el UPDATE.
+    return { ok: true, data: { ...cierre, motivo: "ya_cerrada" } };
   }
 
   const { error: errEvtCierre } = await admin.from("protocolo_eventos").insert({
@@ -458,18 +562,31 @@ async function cerrarYNotificarSiCorresponde(
       voto_calidad_aplicado: resultado.voto_calidad_aplicado,
       desempate_no_resuelto: resultado.desempate_no_resuelto ?? false,
       forzado,
+      ronda: rondaActual,
     },
   });
   if (errEvtCierre) {
     console.error("[bitácora] cierre de votación:", errEvtCierre.message);
   }
 
-  if (!prot.notificacion_presidente_at) {
-    const { data: marcado } = await admin
+  // El aviso a Presidencia es POR RONDA. Una marca anterior al envío vigente
+  // pertenece a una ronda pasada (el re-sometimiento antes no la limpiaba) y no
+  // debe impedir el aviso de esta ronda.
+  const marcaPrevia = prot.notificacion_presidente_at as string | null;
+  const avisoVigente = avisoPresidenciaVigente(
+    marcaPrevia,
+    prot.submitted_at as string | null,
+  );
+  if (!avisoVigente) {
+    // Marca atómica: solo una petición concurrente gana el derecho a enviar.
+    const marcar = admin
       .from("protocolos")
       .update({ notificacion_presidente_at: new Date().toISOString() })
-      .eq("id", protocoloId)
-      .is("notificacion_presidente_at", null)
+      .eq("id", protocoloId);
+    const { data: marcado } = await (marcaPrevia
+      ? marcar.eq("notificacion_presidente_at", marcaPrevia)
+      : marcar.is("notificacion_presidente_at", null)
+    )
       .select("id")
       .maybeSingle();
 
@@ -483,7 +600,7 @@ async function cerrarYNotificarSiCorresponde(
           ? " Voto de calidad presidencial aplicado."
           : "") +
         (resultado.desempate_no_resuelto
-          ? " ⚠ Empate sin desempate resuelto por Presidente: se eligió fallback conservador."
+          ? " ATENCIÓN: empate sin desempate resuelto por Presidencia; se tomó el resultado más conservador."
           : "");
 
       const { data: ipRow } = await admin
@@ -505,10 +622,12 @@ async function cerrarYNotificarSiCorresponde(
         resumenVoto,
         ganador: resultado.ganador,
         emailPresidente: presidente.email,
+        ronda: rondaActual,
       }).catch((e) => {
         console.error("[notificarPresidente] excepción:", e);
         return { ok: false as const, error: "Excepción al notificar al Presidente." };
       });
+      cierre.avisoPresidencia = rNotif.ok ? "enviado" : "fallido";
       if (!rNotif.ok) {
         console.error("[cerrarYNotificar] notificarPresidente falló:", rNotif.error);
         // Revertir el flag: el sistema NO debe creer que el Presidente fue
@@ -522,7 +641,7 @@ async function cerrarYNotificarSiCorresponde(
           tipo: "notificacion_fallida",
           descripcion:
             "No se pudo enviar por correo el aviso al Presidente de que el protocolo está listo para dictamen.",
-          datos: { destino: "presidente", error: rNotif.error },
+          datos: { destino: "presidente", error: rNotif.error, ronda: rondaActual },
         });
         if (errEvtNotif) {
           console.error("[bitácora] notificacion_fallida:", errEvtNotif.message);
@@ -531,5 +650,5 @@ async function cerrarYNotificarSiCorresponde(
     }
   }
 
-  return { ok: true, data: { ganador: resultado.ganador, estadoNuevo } };
+  return { ok: true, data: cierre };
 }

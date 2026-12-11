@@ -2,8 +2,12 @@
  * Cron diario de recordatorios de voto pendiente del CEICS.
  *
  * Lo dispara Vercel Cron (ver vercel.json) una vez al día a las 10:00 hora de
- * Jalisco (16:00 UTC). Recorre los protocolos en revisión del comité
- * ('en_revision_comite') y, al alcanzar el día 10 o el día 14 naturales desde
+ * Jalisco (16:00 UTC). Recorre los protocolos pendientes de voto: en revisión
+ * del comité ('en_revision_comite') y también los que siguen en análisis
+ * previo ('en_evaluacion_ia') porque nadie los ha abierto — ese estado solo
+ * avanza cuando un miembro entra al expediente, así que sin recordatorio un
+ * protocolo podía quedarse ahí indefinidamente sin que nadie se enterara.
+ * Al alcanzar el día 10 o el día 14 naturales desde
  * su sometimiento (umbral ">=", no exacto, para no perder un recordatorio si el
  * cron se salta un día; convención del semáforo: `diaDesdeSometimiento`), envía
  * un recordatorio SOLO a los miembros del comité que aún no han registrado su
@@ -55,6 +59,7 @@ type ProtocoloRow = {
   submitted_at: string | null;
   ronda_actual: number | null;
   investigador_principal_id: string;
+  estado: string;
 };
 
 export async function GET(request: Request): Promise<Response> {
@@ -74,9 +79,9 @@ export async function GET(request: Request): Promise<Response> {
   const { data, error } = await admin
     .from("protocolos")
     .select(
-      "id, clave, titulo, submitted_at, ronda_actual, investigador_principal_id",
+      "id, clave, titulo, submitted_at, ronda_actual, investigador_principal_id, estado",
     )
-    .eq("estado", "en_revision_comite")
+    .in("estado", ["en_revision_comite", "en_evaluacion_ia"])
     .not("submitted_at", "is", null);
 
   if (error) {
@@ -162,6 +167,7 @@ export async function GET(request: Request): Promise<Response> {
           diaActual,
           destinatarioEmail: m.email,
           destinatarioNombre: `${m.nombre} ${m.apellidoPaterno}`.trim(),
+          enAnalisisPrevio: p.estado === "en_evaluacion_ia",
         }),
       );
       if (res.ok) {

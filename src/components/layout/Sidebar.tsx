@@ -24,7 +24,7 @@ const NAVS: Record<RolSistema, Item[]> = {
   // del Comité. La emisión de actas/dictamen sigue restringida por página.
   comite_vocal: [
     { href: "/presidencia",        icon: LayoutDashboard, label: "Tablero" },
-    { href: "/comite/bandeja",     icon: Inbox,           label: "Bandeja" },
+    { href: "/comite/bandeja",     icon: Inbox,           label: "Protocolos en evaluación" },
     { href: "/presidencia/actas",  icon: FileText,        label: "Actas" },
     { href: "/comite/calendario",  icon: CalendarDays,    label: "Calendario de Reuniones" },
     { href: "/comite/integrantes", icon: Users,           label: "Comité" },
@@ -33,7 +33,7 @@ const NAVS: Record<RolSistema, Item[]> = {
   ],
   comite_secretario: [
     { href: "/presidencia",        icon: LayoutDashboard, label: "Tablero" },
-    { href: "/comite/bandeja",     icon: Inbox,           label: "Bandeja" },
+    { href: "/comite/bandeja",     icon: Inbox,           label: "Protocolos en evaluación" },
     { href: "/presidencia/actas",  icon: FileText,        label: "Actas" },
     { href: "/comite/calendario",  icon: CalendarDays,    label: "Calendario de Reuniones" },
     { href: "/comite/integrantes", icon: Users,           label: "Comité" },
@@ -42,7 +42,7 @@ const NAVS: Record<RolSistema, Item[]> = {
   ],
   presidente: [
     { href: "/presidencia",        icon: LayoutDashboard, label: "Tablero" },
-    { href: "/comite/bandeja",     icon: Inbox,           label: "Todos los protocolos" },
+    { href: "/comite/bandeja",     icon: Inbox,           label: "Protocolos en evaluación" },
     { href: "/presidencia/actas",  icon: FileText,        label: "Actas" },
     { href: "/comite/calendario",  icon: CalendarDays,    label: "Calendario de Reuniones" },
     { href: "/comite/integrantes", icon: Users,           label: "Comité" },

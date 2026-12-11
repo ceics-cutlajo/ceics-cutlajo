@@ -23,6 +23,9 @@ import {
   type SesionComite,
 } from "@/lib/calendario/types";
 import { fechaLargaEs, horario } from "@/lib/calendario/formato";
+import { useToast } from "@/components/ui/toast";
+import { Aviso } from "@/components/ui/aviso";
+import { Spinner } from "@/components/ui/spinner";
 
 const DIAS = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
 
@@ -48,6 +51,10 @@ export function CalendarioReuniones({
   puedeEditar,
 }: Props) {
   const [pending, startTransition] = useTransition();
+  const toast = useToast();
+  // Confirmación de borrado dentro de la plataforma (antes: confirm() del navegador).
+  const [confirmandoEliminar, setConfirmandoEliminar] = useState(false);
+  const [errorModal, setErrorModal] = useState<string | null>(null);
 
   // Mes inicial: el de la próxima sesión futura, o el mes de hoy.
   const inicial = useMemo(() => {
@@ -225,15 +232,23 @@ export function CalendarioReuniones({
           sesion={seleccion}
           esComite={esComite}
           puedeEditar={puedeEditar}
-          onEditar={() => setModal({ modo: "editar", sesion: seleccion })}
+          onEditar={() => {
+            setErrorModal(null);
+            setModal({ modo: "editar", sesion: seleccion });
+          }}
+          confirmandoEliminar={confirmandoEliminar}
+          onPedirEliminar={() => setConfirmandoEliminar(true)}
+          onCancelarEliminar={() => setConfirmandoEliminar(false)}
           onEliminar={() => {
-            if (!confirm("¿Eliminar esta sesión del calendario?")) return;
+            const titulo = seleccion.titulo;
             startTransition(async () => {
               const r = await eliminarSesion(seleccion.id);
+              setConfirmandoEliminar(false);
               if (r.ok) {
                 setSeleccionId(null);
+                toast.exito("Sesión eliminada", `«${titulo}» ya no aparece en el calendario.`);
               } else {
-                alert(r.error);
+                toast.error("No se eliminó la sesión", r.error);
               }
             });
           }}
@@ -247,17 +262,26 @@ export function CalendarioReuniones({
           sesion={modal.modo === "editar" ? modal.sesion : null}
           fechaInicial={modal.modo === "nueva" ? modal.fecha : modal.sesion.fecha}
           pending={pending}
-          onCerrar={() => setModal(null)}
+          error={errorModal}
+          onCerrar={() => {
+            setErrorModal(null);
+            setModal(null);
+          }}
           onGuardar={(input) => {
+            setErrorModal(null);
+            const editando = modal.modo === "editar";
             startTransition(async () => {
-              const r =
-                modal.modo === "editar"
-                  ? await actualizarSesion(modal.sesion.id, input)
-                  : await crearSesion(input);
+              const r = editando
+                ? await actualizarSesion(modal.sesion.id, input)
+                : await crearSesion(input);
               if (r.ok) {
                 setModal(null);
+                toast.exito(
+                  editando ? "Sesión actualizada" : "Sesión programada",
+                  `«${input.titulo}» · ${fechaLargaEs(input.fecha)}.`,
+                );
               } else {
-                alert(r.error);
+                setErrorModal(r.error);
               }
             });
           }}
@@ -273,6 +297,9 @@ function DetalleSesion({
   puedeEditar,
   onEditar,
   onEliminar,
+  confirmandoEliminar,
+  onPedirEliminar,
+  onCancelarEliminar,
   pending,
 }: {
   sesion: SesionComite;
@@ -280,6 +307,9 @@ function DetalleSesion({
   puedeEditar: boolean;
   onEditar: () => void;
   onEliminar: () => void;
+  confirmandoEliminar: boolean;
+  onPedirEliminar: () => void;
+  onCancelarEliminar: () => void;
   pending: boolean;
 }) {
   return (
@@ -306,8 +336,8 @@ function DetalleSesion({
               <Pencil size={14} /> Editar
             </button>
             <button
-              onClick={onEliminar}
-              disabled={pending}
+              onClick={onPedirEliminar}
+              disabled={pending || confirmandoEliminar}
               className="inline-flex items-center gap-1.5 rounded-md border border-bad/30 px-3 py-1.5 text-sm text-bad hover:bg-bad-soft disabled:opacity-50"
             >
               <Trash2 size={14} /> Eliminar
@@ -315,6 +345,38 @@ function DetalleSesion({
           </div>
         )}
       </div>
+
+      {puedeEditar && confirmandoEliminar && (
+        <Aviso
+          tono="aviso"
+          titulo="¿Eliminar esta sesión del calendario?"
+          acciones={
+            <>
+              <button
+                type="button"
+                onClick={onEliminar}
+                disabled={pending}
+                aria-busy={pending}
+                className="btn bg-bad text-white hover:bg-bad/90"
+              >
+                {pending && <Spinner />}
+                {pending ? "Eliminando…" : "Sí, eliminar"}
+              </button>
+              <button
+                type="button"
+                onClick={onCancelarEliminar}
+                disabled={pending}
+                className="btn-secondary"
+              >
+                Cancelar
+              </button>
+            </>
+          }
+        >
+          Dejará de verse para todo el comité y los investigadores. No se puede
+          deshacer.
+        </Aviso>
+      )}
 
       {esComite ? (
         <>
@@ -357,7 +419,7 @@ function DetalleSesion({
         </>
       ) : (
         <div className="rounded-md bg-info-soft px-4 py-3 text-sm text-info">
-          👁️ Los datos de conexión y el orden del día están disponibles para los
+          Los datos de conexión y el orden del día están disponibles para los
           miembros del comité.
         </div>
       )}
@@ -370,6 +432,7 @@ function ModalSesion({
   sesion,
   fechaInicial,
   pending,
+  error,
   onCerrar,
   onGuardar,
 }: {
@@ -377,6 +440,8 @@ function ModalSesion({
   sesion: SesionComite | null;
   fechaInicial: string;
   pending: boolean;
+  /** Error del último intento de guardar (se muestra dentro del diálogo). */
+  error: string | null;
   onCerrar: () => void;
   onGuardar: (input: SesionInput) => void;
 }) {
@@ -509,19 +574,28 @@ function ModalSesion({
             />
           </div>
         </div>
+        {error && (
+          <Aviso tono="error" className="mt-4" titulo="No se guardó la sesión">
+            {error}
+          </Aviso>
+        )}
         <div className="mt-6 flex justify-end gap-2">
           <button
+            type="button"
             onClick={onCerrar}
             disabled={pending}
-            className="rounded-md px-4 py-2 text-sm text-ink-700 hover:bg-ink-100 disabled:opacity-50"
+            className="btn-ghost"
           >
             Cancelar
           </button>
           <button
+            type="button"
             onClick={() => onGuardar(form)}
             disabled={pending}
-            className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white hover:bg-[var(--accent-deep)] disabled:opacity-50"
+            aria-busy={pending}
+            className="btn-primary"
           >
+            {pending && <Spinner />}
             {pending ? "Guardando…" : "Guardar"}
           </button>
         </div>

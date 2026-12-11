@@ -89,6 +89,53 @@ function colorResolucion(res: string): string {
   return EMAIL_COLORES.error;
 }
 
+/**
+ * "Qué sigue" según la resolución: el correo del dictamen debe decirle al
+ * investigador qué hacer, no solo qué se resolvió. (Antes un acta con
+ * observaciones llegaba sin indicar cómo ni dónde responderlas.)
+ */
+function queSigue(resolucion: string): {
+  encabezado: string;
+  titulo: string;
+  texto: string;
+  boton: string;
+} {
+  switch (resolucion) {
+    case "APROBADO CON OBSERVACIONES MENORES":
+      return {
+        encabezado: "Dictamen de tu protocolo",
+        titulo: "Qué sigue",
+        texto:
+          "Tu protocolo fue aprobado con observaciones menores. Entra a tu expediente en la plataforma, atiende cada observación (actualiza los documentos que correspondan) y envía tus correcciones. El CEICS verificará que quedaron atendidas y emitirá el acta final.",
+        boton: "Atender observaciones",
+      };
+    case "CONDICIONADO A MODIFICACIONES MAYORES":
+      return {
+        encabezado: "Dictamen de tu protocolo",
+        titulo: "Qué sigue",
+        texto:
+          "La aprobación quedó condicionada a modificaciones. Entra a tu expediente en la plataforma, corrige el protocolo conforme a cada observación, sube la versión corregida de los documentos y reenvíalo. El comité lo evaluará de nuevo.",
+        boton: "Corregir y reenviar",
+      };
+    case "NO APROBADO":
+      return {
+        encabezado: "Dictamen final de tu protocolo",
+        titulo: "Qué sigue",
+        texto:
+          "El protocolo no fue aprobado. En el acta adjunta encontrarás los motivos. Si lo consideras pertinente, puedes someter un nuevo protocolo que atienda lo señalado.",
+        boton: "Ver protocolo",
+      };
+    default:
+      return {
+        encabezado: "Dictamen final de tu protocolo",
+        titulo: "Qué sigue",
+        texto:
+          "Tu protocolo quedó aprobado. Conserva el acta adjunta: es el documento oficial del dictamen. Toma nota de la vigencia; si la investigación continuará después de esa fecha, solicita la renovación con anticipación.",
+        boton: "Ver protocolo",
+      };
+  }
+}
+
 function construirTexto(i: NotificacionInvestigadorInput): string {
   const link = `${BASE_URL_PUBLICO}/protocolo/${i.protocoloId}`;
   const obsTexto =
@@ -100,7 +147,7 @@ function construirTexto(i: NotificacionInvestigadorInput): string {
   return [
     `Estimado/a ${i.ipNombre},`,
     ``,
-    `El Comité de Ética en Investigación en Ciencias de la Salud (CEICS) del Centro Universitario de Tlajomulco ha emitido el dictamen final de tu protocolo:`,
+    `El Comité de Ética en Investigación en Ciencias de la Salud (CEICS) del Centro Universitario de Tlajomulco ha emitido el dictamen de tu protocolo:`,
     ``,
     `   Clave: ${i.claveProtocolo}`,
     `   Título: ${i.tituloProtocolo}`,
@@ -109,7 +156,9 @@ function construirTexto(i: NotificacionInvestigadorInput): string {
     `Resolución: ${i.resolucion}`,
     `Vigencia del dictamen: ${i.vigenciaMeses} meses (hasta ${i.fechaVencimientoLarga}).`,
     obsTexto,
-    `Encuentras el acta oficial adjunta en formato PDF. También puedes consultar el expediente del protocolo en la plataforma:`,
+    `${queSigue(i.resolucion).titulo}: ${queSigue(i.resolucion).texto}`,
+    ``,
+    `Encuentras el acta oficial adjunta en formato PDF. Tu expediente en la plataforma:`,
     link,
     ``,
     `— Sistema CEICS CUTLAJO`,
@@ -121,6 +170,7 @@ function construirTexto(i: NotificacionInvestigadorInput): string {
 function construirHtml(i: NotificacionInvestigadorInput): string {
   const link = `${BASE_URL_PUBLICO}/protocolo/${i.protocoloId}`;
   const color = colorResolucion(i.resolucion);
+  const sigue = queSigue(i.resolucion);
   const obsHtml =
     i.observaciones.length > 0
       ? `<div style="margin:16px 0;padding:14px 16px;background:${EMAIL_COLORES.advertenciaSoft};border-left:4px solid ${EMAIL_COLORES.advertencia};border-radius:6px;">
@@ -137,11 +187,11 @@ function construirHtml(i: NotificacionInvestigadorInput): string {
   <div style="max-width:560px;margin:32px auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.06);">
     <div style="background:${EMAIL_COLORES.encabezado};padding:24px 32px;color:#ffffff;">
       <div style="font-size:11px;letter-spacing:0.12em;text-transform:uppercase;opacity:0.85;">CEICS CUTLAJO</div>
-      <div style="font-size:20px;font-weight:600;margin-top:4px;">Dictamen final de tu protocolo</div>
+      <div style="font-size:20px;font-weight:600;margin-top:4px;">${escapeHtml(sigue.encabezado)}</div>
     </div>
     <div style="padding:28px 32px;">
       <p style="margin:0 0 16px 0;font-size:15px;line-height:1.6;">
-        Estimado/a <strong>${escapeHtml(i.ipNombre)}</strong>, el Comité de Ética en Investigación en Ciencias de la Salud (CEICS) ha emitido el dictamen final de tu protocolo.
+        Estimado/a <strong>${escapeHtml(i.ipNombre)}</strong>, el Comité de Ética en Investigación en Ciencias de la Salud (CEICS) ha emitido el dictamen de tu protocolo.
       </p>
       <table style="width:100%;border-collapse:collapse;margin:16px 0;">
         <tr>
@@ -163,12 +213,16 @@ function construirHtml(i: NotificacionInvestigadorInput): string {
         <div style="font-size:13px;color:${EMAIL_COLORES.textoSuave};margin-top:6px;">Vigencia: ${i.vigenciaMeses} meses (hasta ${escapeHtml(i.fechaVencimientoLarga)}).</div>
       </div>
       ${obsHtml}
+      <div style="margin:16px 0;padding:14px 16px;background:${EMAIL_COLORES.panelFondo};border-left:4px solid ${EMAIL_COLORES.panelBorde};border-radius:6px;">
+        <div style="font-size:12px;color:${EMAIL_COLORES.textoSuave};text-transform:uppercase;letter-spacing:0.08em;margin-bottom:6px;">${escapeHtml(sigue.titulo)}</div>
+        <div style="font-size:14px;line-height:1.6;">${escapeHtml(sigue.texto)}</div>
+      </div>
       <p style="margin:24px 0 16px 0;font-size:14px;line-height:1.6;">
-        El acta oficial está adjunta a este correo en formato <strong>PDF</strong>. También puedes consultar el expediente completo en la plataforma:
+        El acta oficial está adjunta a este correo en formato <strong>PDF</strong>. Tu expediente en la plataforma:
       </p>
       <div style="text-align:center;margin:24px 0 8px 0;">
         <a href="${link}" style="display:inline-block;background:${EMAIL_COLORES.cta};color:#ffffff;text-decoration:none;padding:12px 28px;border-radius:8px;font-size:15px;font-weight:500;">
-          Ver protocolo
+          ${escapeHtml(sigue.boton)}
         </a>
       </div>
     </div>

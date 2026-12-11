@@ -38,6 +38,7 @@ import {
   type Categoria,
 } from "@/lib/checklist";
 import { extraerTextoDeBuffer } from "@/lib/protocolos/extraccion";
+import { resolverTextoFuenteRonda } from "@/lib/ia/texto-fuente-ronda";
 import { ETIQUETAS_DOCUMENTO, TIPO_ANEXO, type TipoDocumento } from "@/lib/protocolos/schemas";
 
 export const maxDuration = 300;
@@ -157,15 +158,10 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  // 5. Cargar texto_fuente desde la extracción IA (si existe)
-  const { data: extraccion } = await admin
-    .from("extracciones_ia")
-    .select("texto_fuente")
-    .eq("protocolo_id", body.protocoloId)
-    .eq("estado", "completado")
-    .order("completed_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  // 5. Texto del documento principal QUE CORRESPONDE A ESTA RONDA: el archivo
+  // vigente si es posterior a la extracción inicial (versión corregida o
+  // archivo reemplazado); si no, el texto que ya guardó la extracción.
+  const fuenteTexto = await resolverTextoFuenteRonda(admin, body.protocoloId);
 
   // 6. Nombre del IP
   const { data: ipUsuario } = await admin
@@ -243,7 +239,7 @@ export async function POST(req: NextRequest) {
       cronograma:
         (prot.cronograma as { etapa: string; inicio?: string; fin?: string }[] | null) ?? [],
       ip_nombre: ipNombre,
-      texto_fuente: extraccion?.texto_fuente ?? null,
+      texto_fuente: fuenteTexto.texto,
       documentos: documentosPaquete,
       observaciones_previas: observacionesPrevias,
     };
@@ -384,18 +380,43 @@ export async function POST(req: NextRequest) {
       })
       .select("id")
       .single();
+    if (errInsert?.code === "23505") {
+      // Dos miembros abrieron el expediente casi al mismo tiempo y la otra
+      // corrida guardó primero el pre-dictamen de esta ronda (restricción
+      // única protocolo+versión). No es un error: ya está generado.
+      const { data: existente } = await admin
+        .from("pre_informes")
+        .select("id")
+        .eq("protocolo_id", body.protocoloId)
+        .eq("version", rondaActual)
+        .maybeSingle();
+      await admin
+        .from("protocolos")
+        .update({ estado: "en_revision_comite" })
+        .eq("id", body.protocoloId)
+        .eq("estado", "en_evaluacion_ia");
+      return NextResponse.json({
+        ok: true,
+        skipped: true,
+        reason: "pre-informe-ya-existe",
+        pre_informe_id: existente?.id ?? null,
+      });
+    }
     if (errInsert || !nuevoPreInforme) {
       throw new Error(
         "Error al guardar pre_informe: " + (errInsert?.message ?? "desconocido"),
       );
     }
 
-    // 11. Cambiar estado del protocolo a 'en_revision_comite' (si seguía en evaluacion_ia)
+    // 11. Abrir la votación: 'en_evaluacion_ia' → 'en_revision_comite'. Con
+    // candado sobre el estado: si entretanto el protocolo avanzó (otra corrida
+    // ya lo abrió, o incluso cerró la votación), este cambio no lo regresa.
     if (prot.estado === "en_evaluacion_ia") {
       const { error: errEstado } = await admin
         .from("protocolos")
         .update({ estado: "en_revision_comite" })
-        .eq("id", body.protocoloId);
+        .eq("id", body.protocoloId)
+        .eq("estado", "en_evaluacion_ia");
       if (errEstado) {
         // El pre-informe ya quedó guardado; el catch registra el evento de
         // error y la rama idempotente reparará el estado en el reintento.
@@ -409,15 +430,28 @@ export async function POST(req: NextRequest) {
     await admin.from("protocolo_eventos").insert({
       protocolo_id: body.protocoloId,
       tipo: "pre_dictamen_generado",
-      descripcion: `Pre-dictamen IA generado (${totalBloques} bloques evaluados, cumple_global=${cumpleGlobal})`,
+      descripcion: `Pre-dictamen IA generado${rondaActual > 1 ? ` · ronda ${rondaActual}` : ""} (${totalBloques} bloques evaluados, cumple_global=${cumpleGlobal})`,
       datos: {
         pre_informe_id: nuevoPreInforme.id,
         modelo: MODELO_PRE_DICTAMEN,
         duracion_segundos: duracionSegundos,
         bloques_no_cumple: noCumple,
         bloques_parcial: parcial,
+        ronda: rondaActual,
+        fuente_texto: fuenteTexto.origen,
+        ronda_documento: fuenteTexto.rondaDocumento,
       },
     });
+    if (fuenteTexto.aviso) {
+      // Queda en el historial para que el comité sepa que la IA no pudo leer
+      // la versión vigente del documento principal.
+      await admin.from("protocolo_eventos").insert({
+        protocolo_id: body.protocoloId,
+        tipo: "pre_dictamen_aviso",
+        descripcion: fuenteTexto.aviso,
+        datos: { ronda: rondaActual, fuente_texto: fuenteTexto.origen },
+      });
+    }
 
     return NextResponse.json({
       ok: true,
@@ -425,6 +459,7 @@ export async function POST(req: NextRequest) {
       duracion_segundos: duracionSegundos,
       tokens_input: tokensInTotal,
       tokens_output: tokensOutTotal,
+      aviso: fuenteTexto.aviso,
     });
   } catch (e) {
     const mensaje =

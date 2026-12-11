@@ -32,6 +32,7 @@ import {
   buildUserMessageConDocumento,
 } from "@/lib/ia/prompt-extraccion";
 import { resultadoIASchema } from "@/lib/ia/schema-resultado";
+import { leerPdf } from "@/lib/protocolos/extraccion";
 
 const BUCKET_PROTOCOLOS = "protocolos";
 
@@ -368,14 +369,8 @@ async function intentarPrepararPdfEscaneado(
   // Verificación best-effort de número de páginas (≤100 para modelos de 200K).
   // pdf-parse ya es dependencia y devuelve numpages aun cuando no hay texto.
   try {
-    // @ts-ignore — pdf-parse importa por subpath sin types modernos
-    const pdfParseModule = await import("pdf-parse/lib/pdf-parse.js");
-    const pdfParse = pdfParseModule.default ?? pdfParseModule;
-    const info = await pdfParse(buffer);
-    if (
-      typeof info?.numpages === "number" &&
-      info.numpages > MAX_PAGINAS_PDF_OCR
-    ) {
+    const info = await leerPdf(buffer);
+    if (info.numpages !== null && info.numpages > MAX_PAGINAS_PDF_OCR) {
       return {
         ok: false,
         mensaje: `El PDF parece escaneado y tiene ${info.numpages} páginas (máximo ${MAX_PAGINAS_PDF_OCR} para lectura automática). Sube una versión con texto seleccionable.`,

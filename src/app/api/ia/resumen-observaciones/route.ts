@@ -107,7 +107,7 @@ export async function POST(req: NextRequest) {
   // 3. Protocolo
   const { data: prot } = await admin
     .from("protocolos")
-    .select("id, clave, titulo, estado, recomendacion_comite")
+    .select("id, clave, titulo, estado, recomendacion_comite, ronda_actual")
     .eq("id", body.protocoloId)
     .single();
   if (!prot) {
@@ -117,20 +117,26 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // 4. Evaluaciones del comité (cabecera + nombre del miembro)
+  // 4. Evaluaciones del comité DE LA RONDA EN CURSO (cabecera + nombre del
+  // miembro). Antes se mezclaban los votos de todas las rondas: el borrador de
+  // la ronda 2 repetía observaciones que el comité ya había dado por atendidas.
+  const rondaActual = (prot.ronda_actual as number | null) ?? 1;
   const { data: evals } = await admin
     .from("evaluaciones")
     .select(
       "id, miembro_id, voto_global, comentario_global, conflicto_interes, motivo_abstencion, usuarios:miembro_id(nombre, apellido_paterno)",
     )
-    .eq("protocolo_id", body.protocoloId);
+    .eq("protocolo_id", body.protocoloId)
+    .eq("ronda", rondaActual);
 
   if (!evals || evals.length === 0) {
     return NextResponse.json({
       ok: true,
       observaciones: [],
       nota_sintesis:
-        "Aún no hay votos del comité registrados para este protocolo; redacta las observaciones manualmente.",
+        rondaActual > 1
+          ? `Aún no hay votos del comité registrados en la ronda ${rondaActual}; redacta las observaciones manualmente.`
+          : "Aún no hay votos del comité registrados para este protocolo; redacta las observaciones manualmente.",
     });
   }
 
@@ -186,6 +192,7 @@ export async function POST(req: NextRequest) {
     admin,
     body.protocoloId,
     bloquesAvalados,
+    rondaActual,
   );
 
   // ¿Hay algo que sintetizar?
@@ -300,13 +307,14 @@ async function construirMaterialPreDictamen(
   admin: ReturnType<typeof createAdminClient>,
   protocoloId: string,
   bloquesAvalados: Set<string>,
+  ronda: number,
 ): Promise<MaterialPreDictamen | null> {
+  // El pre-dictamen de ESTA ronda (version = ronda), no "el más reciente".
   const { data: preInf } = await admin
     .from("pre_informes")
     .select("contenido, observaciones_criticas, sugerencias")
     .eq("protocolo_id", protocoloId)
-    .order("generado_at", { ascending: false })
-    .limit(1)
+    .eq("version", ronda)
     .maybeSingle();
   if (!preInf) return null;
 

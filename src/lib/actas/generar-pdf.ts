@@ -27,6 +27,11 @@ import * as QRCode from "qrcode";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { DatosActa, MiembroActa } from "./types";
+import {
+  etiquetaFechaSometimiento,
+  textoConsideracion,
+  textoNotaReevaluacion,
+} from "./nota-reevaluacion";
 
 // ----- Colores -----
 const COLOR_HEADER = rgb(0x3d / 255, 0x40 / 255, 0x41 / 255);
@@ -602,9 +607,18 @@ export async function generarActaPdf(datos: DatosActa): Promise<Buffer> {
   // ----- 4b. Nota de re-evaluación / correcciones (solo ronda > 1) -----
   if (datos.reevaluacion) {
     const re = datos.reevaluacion;
+    // La nota corresponde a la resolución de ESTA acta (antes afirmaba siempre
+    // que las correcciones fueron satisfactorias, aun condicionando o no
+    // aprobando).
     drawParrafo(
       s,
-      `Este protocolo fue previamente dictaminado como «${re.resolucion_previa}» mediante el oficio ${re.oficio_previo} de fecha ${re.fecha_previa_larga}. El Investigador Principal incorporó las correcciones solicitadas, las cuales fueron revisadas por este Comité y consideradas satisfactorias. El presente dictamen conserva la misma clave de protocolo (${datos.protocolo.clave}).`,
+      textoNotaReevaluacion({
+        resolucion: datos.resolucion.estado,
+        resolucionPrevia: re.resolucion_previa,
+        oficioPrevio: re.oficio_previo,
+        fechaPreviaLarga: re.fecha_previa_larga,
+        claveProtocolo: datos.protocolo.clave,
+      }),
       regular,
       11,
     );
@@ -631,7 +645,7 @@ export async function generarActaPdf(datos: DatosActa): Promise<Buffer> {
       },
       { etq: "Clave interna del protocolo: ", val: datos.protocolo.clave },
       {
-        etq: "Fecha de sometimiento: ",
+        etq: etiquetaFechaSometimiento(datos.reevaluacion?.ronda),
         val: datos.protocolo.fecha_sometimiento_larga,
       },
       { etq: "Fecha de sesión de evaluación: ", val: datos.sesion.fecha_larga },
@@ -655,12 +669,7 @@ export async function generarActaPdf(datos: DatosActa): Promise<Buffer> {
     });
   }
   moveDown(s, 6);
-  drawParrafo(
-    s,
-    "Tras la deliberación correspondiente, este Comité considera que el protocolo cumple con los principios bioéticos de autonomía, beneficencia, no maleficencia y justicia, y se apega al marco normativo nacional e internacional vigente en materia de investigación para la salud.",
-    regular,
-    11,
-  );
+  drawParrafo(s, textoConsideracion(datos.resolucion.estado), regular, 11);
   moveDown(s, 10);
 
   // ----- 7. Resolución (cuadro verde) -----

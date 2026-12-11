@@ -2,6 +2,11 @@ import { notFound, redirect } from "next/navigation";
 import { obtenerProtocolo } from "@/lib/protocolos/queries";
 import { ProtocoloWizard } from "./wizard";
 
+// Desde aquí se envía el protocolo, y el envío manda los avisos al comité en
+// fila (con pausa entre correos para respetar el límite del proveedor): se da
+// margen para que termine.
+export const maxDuration = 60;
+
 export default async function EditarProtocoloPage({
   params,
   searchParams,
@@ -33,6 +38,7 @@ export default async function EditarProtocoloPage({
       protocolo={datos.protocolo}
       coInvestigadores={datos.coInvestigadores}
       documentos={datos.documentos}
+      documentosHistorial={datos.documentosHistorial}
       extraccion={datos.extraccion}
       aviso={aviso ?? null}
     />
