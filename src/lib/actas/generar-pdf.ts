@@ -32,6 +32,14 @@ import {
   textoConsideracion,
   textoNotaReevaluacion,
 } from "./nota-reevaluacion";
+import {
+  caracteresNoImprimibles,
+  mensajeNoImprimibles,
+  normalizarTextoActa,
+  recolectarTextos,
+  segmentarPorFuente,
+  type Cabe,
+} from "./texto-pdf";
 
 // ----- Colores -----
 const COLOR_HEADER = rgb(0x3d / 255, 0x40 / 255, 0x41 / 255);
@@ -53,17 +61,82 @@ const CONTENT_W = PAGE_W - MARGIN_L - MARGIN_R;
 const CONTENT_TOP = PAGE_H - MARGIN_TOP;
 const CONTENT_BOTTOM = MARGIN_BOTTOM + 4;
 
-// ----- Sanitización a WinAnsi -----
-// pdf-lib + StandardFonts usa codepage WinAnsi; los curly quotes, ellipsis
-// y guiones tipográficos no caben — pdf-lib lanza error si aparecen.
-// Las angulares «» y los acentos á é í ó ú ñ sí están soportados.
-function safe(s: string): string {
-  return s
-    .replace(/[‘’‚‛]/g, "'")
-    .replace(/[“”„‟]/g, '"')
-    .replace(/…/g, "...")
-    .replace(/–/g, "-")
-    .replace(/ /g, " ");
+// ----- Texto imprimible -----
+// Times (tipografía incorporada de PDF) solo conoce el juego de caracteres
+// WinAnsi: pdf-lib lanza error ante cualquier otro. Un «≥» en una observación
+// impedía emitir el acta. Lo que Times no tiene —«≥», letras griegas, «✓»— se
+// dibuja con Symbol o ZapfDingbats, también incorporadas; lo que no cabe en
+// ninguna se rechaza antes de dibujar, diciendo qué carácter es (./texto-pdf).
+const safe = normalizarTextoActa;
+
+type Juegos = {
+  principal: Set<number>;
+  simbolo: Set<number>;
+  dingbats: Set<number>;
+};
+let juegosEnCache: Promise<Juegos> | null = null;
+
+/** Qué caracteres puede dibujar cada tipografía (se calcula una sola vez). */
+function juegosDeCaracteres(): Promise<Juegos> {
+  juegosEnCache ??= (async () => {
+    const tmp = await PDFDocument.create();
+    const juego = (f: StandardFonts) =>
+      new Set(tmp.embedStandardFont(f).getCharacterSet());
+    return {
+      // Times normal y negrita comparten juego de caracteres.
+      principal: juego(StandardFonts.TimesRoman),
+      simbolo: juego(StandardFonts.Symbol),
+      dingbats: juego(StandardFonts.ZapfDingbats),
+    };
+  })();
+  return juegosEnCache;
+}
+
+type Respaldo = { cabe: Cabe[]; simbolo?: PDFFont; dingbats?: PDFFont };
+/** Tipografías de respaldo de cada documento en construcción. */
+const RESPALDOS = new WeakMap<PDFDocument, Respaldo>();
+
+/** Parte una línea en tramos, cada uno con la tipografía que puede dibujarlo. */
+function tramos(
+  font: PDFFont,
+  texto: string,
+): Array<{ texto: string; font: PDFFont }> {
+  const linea = texto.replace(/\n/g, " ");
+  const r = RESPALDOS.get(font.doc);
+  if (!r) return [{ texto: linea, font }];
+  return segmentarPorFuente(linea, r.cabe).map((t) => {
+    if (t.fuente === 0) return { texto: t.texto, font };
+    // Se incrustan solo cuando hacen falta: un acta sin símbolos sale igual
+    // que antes de este cambio.
+    if (t.fuente === 1) {
+      r.simbolo ??= font.doc.embedStandardFont(StandardFonts.Symbol);
+      return { texto: t.texto, font: r.simbolo };
+    }
+    r.dingbats ??= font.doc.embedStandardFont(StandardFonts.ZapfDingbats);
+    return { texto: t.texto, font: r.dingbats };
+  });
+}
+
+/** Ancho de una línea, sumando los tramos de cada tipografía. */
+function ancho(font: PDFFont, texto: string, size: number): number {
+  let total = 0;
+  for (const t of tramos(font, texto)) {
+    total += t.font.widthOfTextAtSize(t.texto, size);
+  }
+  return total;
+}
+
+/** Dibuja una línea; cada tramo con su tipografía, uno a continuación de otro. */
+function pintar(
+  page: PDFPage,
+  texto: string,
+  o: { x: number; y: number; size: number; font: PDFFont; color: RGB },
+): void {
+  let x = o.x;
+  for (const t of tramos(o.font, texto)) {
+    page.drawText(t.texto, { x, y: o.y, size: o.size, font: t.font, color: o.color });
+    x += t.font.widthOfTextAtSize(t.texto, o.size);
+  }
 }
 
 type Fonts = { regular: PDFFont; bold: PDFFont };
@@ -86,7 +159,7 @@ function wrap(
     let actual = "";
     for (const p of palabras) {
       const candidato = actual ? `${actual} ${p}` : p;
-      if (font.widthOfTextAtSize(candidato, size) > maxW && actual) {
+      if (ancho(font, candidato, size) > maxW && actual) {
         lineas.push(actual);
         actual = p;
       } else {
@@ -140,7 +213,7 @@ function drawLineas(
   for (const raw of lineas) {
     const linea = safe(raw);
     ensureSpace(s, lineH);
-    const tw = font.widthOfTextAtSize(linea, size);
+    const tw = ancho(font, linea, size);
     let x: number;
     if (opts.align === "center") {
       x = baseX + (w - tw) / 2;
@@ -150,7 +223,7 @@ function drawLineas(
       x = baseX;
     }
     s.cursorY -= size;
-    s.page.drawText(linea, { x, y: s.cursorY, size, font, color });
+    pintar(s.page, linea, { x, y: s.cursorY, size, font, color });
     s.cursorY -= lineH - size;
   }
 }
@@ -212,7 +285,7 @@ function dibujarHeader(page: PDFPage, escudo: PDFImage, fonts: Fonts): void {
   let y = escudoYtop - escudoH * 0.62;
   for (const { t, f } of filas) {
     const limpio = safe(t);
-    page.drawText(limpio, {
+    pintar(page, limpio, {
       x: textX,
       y,
       font: f,
@@ -238,8 +311,8 @@ function dibujarFooter(
   let y = mm(8);
   for (let i = lineas.length - 1; i >= 0; i--) {
     const limpio = safe(lineas[i]);
-    const w = font.widthOfTextAtSize(limpio, 8);
-    page.drawText(limpio, {
+    const w = ancho(font, limpio, 8);
+    pintar(page, limpio, {
       x: (PAGE_W - w) / 2,
       y,
       font,
@@ -249,8 +322,8 @@ function dibujarFooter(
     y += 10;
   }
   const pag = `Página ${num} de ${total}`;
-  const wp = font.widthOfTextAtSize(pag, 8);
-  page.drawText(pag, {
+  const wp = ancho(font, pag, 8);
+  pintar(page, pag, {
     x: PAGE_W - MARGIN_R - wp,
     y: mm(8),
     font,
@@ -273,7 +346,7 @@ function dibujarCajaIdent(
   // Pre-cálculo del alto: cada fila ocupa min 1 lineH; si etq+val excede CONTENT_W-12,
   // medimos cuántas líneas de wrap del valor caben.
   const wrapPorFila: string[][] = filas.map(({ etq, val }) => {
-    const etqW = fonts.bold.widthOfTextAtSize(safe(etq), size);
+    const etqW = ancho(fonts.bold, safe(etq), size);
     const primeraMaxW = CONTENT_W - 12 - etqW;
     const palabras = safe(val).split(/\s+/);
     const lineas: string[] = [];
@@ -281,7 +354,7 @@ function dibujarCajaIdent(
     let maxActual = primeraMaxW;
     for (const p of palabras) {
       const cand = actual ? `${actual} ${p}` : p;
-      if (fonts.regular.widthOfTextAtSize(cand, size) > maxActual && actual) {
+      if (ancho(fonts.regular, cand, size) > maxActual && actual) {
         lineas.push(actual);
         actual = p;
         maxActual = CONTENT_W - 12; // siguientes líneas usan ancho completo
@@ -308,9 +381,9 @@ function dibujarCajaIdent(
   let y = s.cursorY - padH - size;
   for (let i = 0; i < filas.length; i++) {
     const etq = safe(filas[i].etq);
-    const etqW = fonts.bold.widthOfTextAtSize(etq, size);
+    const etqW = ancho(fonts.bold, etq, size);
     const lineas = wrapPorFila[i];
-    s.page.drawText(etq, {
+    pintar(s.page, etq, {
       x: MARGIN_L + 6,
       y,
       font: fonts.bold,
@@ -318,7 +391,7 @@ function dibujarCajaIdent(
       color: COLOR_NEGRO,
     });
     if (lineas[0]) {
-      s.page.drawText(lineas[0], {
+      pintar(s.page, lineas[0], {
         x: MARGIN_L + 6 + etqW,
         y,
         font: fonts.regular,
@@ -328,7 +401,7 @@ function dibujarCajaIdent(
     }
     y -= lineH;
     for (let k = 1; k < lineas.length; k++) {
-      s.page.drawText(lineas[k], {
+      pintar(s.page, lineas[k], {
         x: MARGIN_L + 6,
         y,
         font: fonts.regular,
@@ -364,11 +437,11 @@ function dibujarCuadroResolucion(
   // Seguro: si el dictamen fuera más largo que la caja, reducir el tamaño
   // para que el texto nunca corte el borde.
   let size = 16;
-  while (size > 9 && fonts.bold.widthOfTextAtSize(t, size) > cuadroW - 2 * padding) {
+  while (size > 9 && ancho(fonts.bold, t, size) > cuadroW - 2 * padding) {
     size -= 0.5;
   }
-  const tw = fonts.bold.widthOfTextAtSize(t, size);
-  s.page.drawText(t, {
+  const tw = ancho(fonts.bold, t, size);
+  pintar(s.page, t, {
     x: cuadroX + (cuadroW - tw) / 2,
     y: s.cursorY - cuadroH + (cuadroH - size) / 2 + 2,
     font: fonts.bold,
@@ -410,7 +483,7 @@ function dibujarTablaVotacion(
       borderWidth: 0.5,
     });
     const etq = safe(filas[i][0]);
-    s.page.drawText(etq, {
+    pintar(s.page, etq, {
       x: MARGIN_L + 6,
       y: ry + (rowH - 10) / 2 + 1,
       font: fonts.regular,
@@ -418,8 +491,8 @@ function dibujarTablaVotacion(
       color: COLOR_NEGRO,
     });
     const val = safe(filas[i][1]);
-    const valW = fonts.regular.widthOfTextAtSize(val, 10);
-    s.page.drawText(val, {
+    const valW = ancho(fonts.regular, val, 10);
+    pintar(s.page, val, {
       x: MARGIN_L + col1W + (col2W - valW) / 2,
       y: ry + (rowH - 10) / 2 + 1,
       font: fonts.regular,
@@ -472,7 +545,7 @@ function dibujarTablaMiembros(
     color: COLOR_VERDE,
   });
   for (let c = 0; c < 4; c++) {
-    s.page.drawText(safe(headers[c]), {
+    pintar(s.page, safe(headers[c]), {
       x: colsX[c] + 4,
       y: yTop - rowH + (rowH - 10) / 2 + 1,
       font: fonts.bold,
@@ -499,16 +572,15 @@ function dibujarTablaMiembros(
         borderWidth: 0.4,
       });
       const txt = safe(valores[c]);
-      // Recorte si excede el ancho de la celda (último recurso). Usamos ".."
-      // en lugar de "…" porque el ellipsis Unicode no está en WinAnsi.
+      // Recorte si excede el ancho de la celda (último recurso).
       let mostrado = txt;
       while (
-        fonts.regular.widthOfTextAtSize(mostrado, 9) > cols[c] - 8 &&
+        ancho(fonts.regular, mostrado, 9) > cols[c] - 8 &&
         mostrado.length > 3
       ) {
         mostrado = mostrado.slice(0, -3) + "..";
       }
-      s.page.drawText(mostrado, {
+      pintar(s.page, mostrado, {
         x: colsX[c] + 4,
         y: ry + (rowH - 9) / 2 + 1,
         font: fonts.regular,
@@ -524,6 +596,19 @@ function dibujarTablaMiembros(
 // Función principal
 // ============================================================================
 export async function generarActaPdf(datos: DatosActa): Promise<Buffer> {
+  const juegos = await juegosDeCaracteres();
+  const cabe: Cabe[] = [
+    (c) => juegos.principal.has(c),
+    (c) => juegos.simbolo.has(c),
+    (c) => juegos.dingbats.has(c),
+  ];
+  // Antes de dibujar nada: si algún texto trae un carácter que ninguna
+  // tipografía tiene (un emoji, otro alfabeto), decir cuál y dónde.
+  const noImprimibles = caracteresNoImprimibles(recolectarTextos(datos), cabe);
+  if (noImprimibles.length > 0) {
+    throw new Error(mensajeNoImprimibles(noImprimibles));
+  }
+
   const escudoPath = path.join(process.cwd(), "public", "escudo-udg.jpg");
   const escudoBuffer = await fs.readFile(escudoPath);
 
@@ -538,6 +623,7 @@ export async function generarActaPdf(datos: DatosActa): Promise<Buffer> {
   );
 
   const doc = await PDFDocument.create();
+  RESPALDOS.set(doc, { cabe });
   doc.setTitle(`Acta ${datos.numero_oficio}`);
   doc.setAuthor("CEICS-CUTLAJO");
   doc.setSubject(`Acta de aprobación del protocolo ${datos.protocolo.clave}`);

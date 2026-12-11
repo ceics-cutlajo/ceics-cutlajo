@@ -530,6 +530,8 @@ function respuestaIa(cuerpo) {
         observaciones: [
           "Detallar el cronograma por etapas con fechas estimadas (borrador ficticio).",
           "Precisar el resguardo de la base de datos (borrador ficticio).",
+          // Con símbolos, como los escribe la IA real: el acta debe imprimirlos.
+          "Incluir únicamente participantes con edad ≥ 18 años e IMC ≤ 30 kg/m² (borrador ficticio).",
         ],
         nota_sintesis: "Borrador ficticio generado por el simulador local.",
       };
