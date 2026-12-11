@@ -10,6 +10,11 @@ import {
 import { FormularioDictamen } from "./formulario";
 import { BotonRatificarMenores } from "@/components/actas/boton-ratificar-menores";
 import { SideStrip } from "@/components/visual/SideStrip";
+import {
+  listarVerificacionRonda,
+  obtenerContextoRonda,
+} from "@/lib/reevaluacion/queries";
+import { etiquetaRonda, resumirVerificacion } from "@/lib/reevaluacion/reglas";
 
 export const dynamic = "force-dynamic";
 
@@ -174,6 +179,29 @@ export default async function EmitirDictamenPage({
     datos.protocolo.recomendacion_comite,
   );
 
+  // Rondas posteriores: qué pidió el acta anterior, qué respondió el
+  // investigador y qué verificó el comité, observación por observación.
+  const rondaActual = datos.protocolo.ronda_actual ?? 1;
+  const contextoRonda =
+    rondaActual > 1 ? await obtenerContextoRonda(id, rondaActual) : null;
+  const matriz =
+    contextoRonda && contextoRonda.observaciones.length > 0
+      ? resumirVerificacion(
+          contextoRonda.observaciones,
+          contextoRonda.disponible ? await listarVerificacionRonda(id, rondaActual) : [],
+        )
+      : [];
+  const respuestasPorNumero = new Map(
+    (contextoRonda?.respuestas ?? []).map((r) => [r.numero, r.respuesta.trim()]),
+  );
+  const hayVerificacion = matriz.some((m) => m.atendidas + m.noAtendidas > 0);
+  // La vigencia del acta anterior se propone de nuevo (cuenta desde esta emisión).
+  const vigenciaPrevia = contextoRonda?.actaPrevia?.vigencia_meses;
+  const vigenciaInicial =
+    vigenciaPrevia === 6 || vigenciaPrevia === 12 || vigenciaPrevia === 24
+      ? vigenciaPrevia
+      : undefined;
+
   return (
     <div className="flex gap-5">
       <SideStrip
@@ -254,6 +282,76 @@ export default async function EmitirDictamenPage({
         </dl>
       </section>
 
+      {contextoRonda && matriz.length > 0 && (
+        <section className="card p-6">
+          <p className="text-eyebrow text-info">
+            {etiquetaRonda(contextoRonda.tipoRonda, rondaActual) ?? `Ronda ${rondaActual}`}
+          </p>
+          <h2 className="text-display-2 mt-1">Observaciones del dictamen anterior</h2>
+          <p className="mt-2 max-w-3xl text-sm leading-relaxed text-ink-600">
+            Lo que el comité pidió
+            {contextoRonda.actaPrevia
+              ? ` en el oficio ${contextoRonda.actaPrevia.numero_oficio}`
+              : ""}
+            , lo que respondió el investigador y{" "}
+            {hayVerificacion
+              ? "cuántos miembros dan cada observación por atendida."
+              : "la verificación del comité (en esta ronda no se registró por observación)."}
+          </p>
+          <ol className="mt-4 space-y-3">
+            {matriz.map((m) => (
+              <li
+                key={m.numero}
+                className="rounded-md border border-ink-150 bg-white p-4 text-sm leading-relaxed"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <p className="max-w-3xl text-ink-800">
+                    <span className="font-semibold text-ink-900">
+                      Observación {m.numero}.
+                    </span>{" "}
+                    {m.texto}
+                  </p>
+                  {hayVerificacion && (
+                    <span className="flex shrink-0 gap-2 text-xs font-medium">
+                      <span className="rounded-full bg-good-soft px-2 py-0.5 text-good">
+                        {m.atendidas} atendida
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 ${
+                          m.noAtendidas > 0
+                            ? "bg-warn-soft text-warn"
+                            : "bg-ink-100 text-ink-600"
+                        }`}
+                      >
+                        {m.noAtendidas} no atendida
+                      </span>
+                    </span>
+                  )}
+                </div>
+                <p className="mt-2 whitespace-pre-line rounded-md bg-bg-1 px-3 py-2 text-ink-700">
+                  <span className="font-medium text-ink-900">
+                    Respuesta del investigador:
+                  </span>{" "}
+                  {respuestasPorNumero.get(m.numero) || "Sin respuesta registrada."}
+                </p>
+                {m.comentarios.length > 0 && (
+                  <div className="mt-2">
+                    <p className="text-xs font-medium text-warn">
+                      Qué falta, según quienes la consideran no atendida:
+                    </p>
+                    <ul className="ml-4 mt-1 list-disc space-y-1 text-ink-700">
+                      {m.comentarios.map((c, i) => (
+                        <li key={i}>{c}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
       <section className="card p-6">
         <h2 className="text-display-2 mb-4">Recomendación del comité</h2>
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -317,6 +415,7 @@ export default async function EmitirDictamenPage({
       <FormularioDictamen
         protocoloId={id}
         resolucionPrerellenada={resolucionPrerellenada}
+        vigenciaInicial={vigenciaInicial}
         opcionesResolucion={RESOLUCIONES_ACTA}
         claveProtocolo={datos.protocolo.clave}
         ipNombre={datos.ip.nombre_completo}

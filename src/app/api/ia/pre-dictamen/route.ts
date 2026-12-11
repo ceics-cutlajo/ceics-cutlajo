@@ -38,6 +38,11 @@ import {
   type Categoria,
 } from "@/lib/checklist";
 import { extraerTextoDeBuffer } from "@/lib/protocolos/extraccion";
+import { listarRespuestasObservaciones } from "@/lib/reevaluacion/queries";
+import {
+  parsearObservacionesActa,
+  textoObservacionesConRespuestas,
+} from "@/lib/reevaluacion/reglas";
 import { resolverTextoFuenteRonda } from "@/lib/ia/texto-fuente-ronda";
 import { ETIQUETAS_DOCUMENTO, TIPO_ANEXO, type TipoDocumento } from "@/lib/protocolos/schemas";
 
@@ -206,6 +211,7 @@ export async function POST(req: NextRequest) {
     // Re-evaluación dirigida: en rondas > 1 traemos las observaciones del acta
     // de la ronda previa para que la IA verifique si fueron atendidas.
     let observacionesPrevias: string | null = null;
+    let observacionesConRespuestas = false;
     if (rondaActual > 1) {
       const { data: actaPrevia } = await admin
         .from("actas")
@@ -216,7 +222,20 @@ export async function POST(req: NextRequest) {
         .limit(1)
         .maybeSingle();
       if (actaPrevia?.observaciones) {
-        observacionesPrevias = `Oficio ${actaPrevia.numero_oficio}:\n${actaPrevia.observaciones}`;
+        // Con la migración 028 el investigador responde cada observación: la
+        // IA la recibe bajo la observación para saber dónde buscar el cambio.
+        const respuestas = (
+          await listarRespuestasObservaciones(body.protocoloId, rondaActual, admin)
+        ).filter((r) => r.respuesta.trim().length > 0);
+        observacionesConRespuestas = respuestas.length > 0;
+        observacionesPrevias = `Oficio ${actaPrevia.numero_oficio}:\n${
+          observacionesConRespuestas
+            ? textoObservacionesConRespuestas(
+                parsearObservacionesActa(actaPrevia.observaciones),
+                respuestas,
+              )
+            : actaPrevia.observaciones
+        }`;
       }
     }
 
@@ -242,6 +261,7 @@ export async function POST(req: NextRequest) {
       texto_fuente: fuenteTexto.texto,
       documentos: documentosPaquete,
       observaciones_previas: observacionesPrevias,
+      observaciones_previas_con_respuestas: observacionesConRespuestas,
     };
 
     const parciales = await Promise.all(

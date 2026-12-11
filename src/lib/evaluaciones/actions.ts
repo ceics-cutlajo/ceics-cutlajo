@@ -3,8 +3,9 @@
 /**
  * Server Actions del flujo de voto del comité (sesión 8b).
  *
- * Tres acciones públicas:
+ * Cuatro acciones públicas:
  *   - registrarEvaluacionAction        (voto pleno, 11 bloques)
+ *   - registrarVerificacionAction      (voto ligero: verificación de observaciones menores)
  *   - registrarAbstencionCoiAction     (abstención obligatoria si el miembro es el IP)
  *   - forzarCierreAction               (solo Presidente, cierra antes de tiempo)
  *
@@ -27,8 +28,10 @@ import {
 import {
   evaluacionInputSchema,
   abstencionCoiInputSchema,
+  verificacionInputSchema,
   type EvaluacionInput,
   type AbstencionCoiInput,
+  type VerificacionInput,
 } from "./schemas";
 import {
   listarMiembrosElegiblesComite,
@@ -36,7 +39,12 @@ import {
   listarEvaluacionesProtocolo,
 } from "./queries";
 import { notificarPresidente } from "@/lib/email/notificar-presidente";
-import { avisoPresidenciaVigente } from "@/lib/reevaluacion/reglas";
+import {
+  avisoPresidenciaVigente,
+  validarVerificacion,
+  type MarcaVerificacion,
+} from "@/lib/reevaluacion/reglas";
+import { obtenerContextoRonda } from "@/lib/reevaluacion/queries";
 import { ETIQUETAS_ESTADO, type EstadoProtocolo } from "@/types/domain";
 import type { TipoVoto } from "./types";
 
@@ -227,6 +235,31 @@ export async function registrarEvaluacionAction(
     }
   }
 
+  // Rondas posteriores: además de los 11 bloques, el miembro indica si cada
+  // observación del acta anterior quedó atendida (requiere la migración 028).
+  let marcas: MarcaVerificacion[] = [];
+  if (rondaActual > 1) {
+    const contexto = await obtenerContextoRonda(protocoloId, rondaActual, admin);
+    if (contexto.disponible && contexto.tipoRonda === "verificacion_menores") {
+      return {
+        ok: false,
+        error:
+          "Esta ronda es de verificación de observaciones menores: usa el formulario de verificación.",
+      };
+    }
+    if (contexto.disponible && contexto.observaciones.length > 0) {
+      marcas = parsed.data.verificacion ?? [];
+      const validacion = validarVerificacion({
+        observaciones: contexto.observaciones,
+        marcas,
+        voto: votoGlobal,
+        modalidad: "reevaluacion",
+        comentarioGlobal,
+      });
+      if (!validacion.ok) return { ok: false, error: validacion.error };
+    }
+  }
+
   const { data: cabecera, error: errCab } = await admin
     .from("evaluaciones")
     .insert({
@@ -271,6 +304,9 @@ export async function registrarEvaluacionAction(
     return { ok: false, error: errBloques.message };
   }
 
+  const errMarcas = await guardarMarcasVerificacion(admin, cabecera.id, marcas);
+  if (errMarcas) return { ok: false, error: errMarcas };
+
   const { error: errEvtVoto } = await admin.from("protocolo_eventos").insert({
     protocolo_id: protocoloId,
     tipo: "voto_emitido",
@@ -299,6 +335,168 @@ export async function registrarEvaluacionAction(
     data: {
       evaluacionId: cabecera.id,
       voto: votoGlobal,
+      votadoAt: (cabecera.votado_at as string | null) ?? new Date().toISOString(),
+      cierre,
+    },
+  };
+}
+
+/**
+ * Guarda la verificación por observación de un voto. Si falla, deshace el
+ * voto completo (la cabecera arrastra bloques y marcas) para que el miembro
+ * pueda volver a emitirlo: un voto sin su verificación no es válido.
+ * Devuelve el mensaje de error, o null si todo quedó guardado.
+ */
+async function guardarMarcasVerificacion(
+  admin: AdminClient,
+  evaluacionId: string,
+  marcas: MarcaVerificacion[],
+): Promise<string | null> {
+  if (marcas.length === 0) return null;
+  const { error } = await admin.from("evaluaciones_observaciones").insert(
+    marcas.map((m) => ({
+      evaluacion_id: evaluacionId,
+      numero: m.numero,
+      atendida: m.atendida,
+      comentario: (m.comentario ?? "").trim() || null,
+    })),
+  );
+  if (!error) return null;
+  const { error: errRollback } = await admin
+    .from("evaluaciones")
+    .delete()
+    .eq("id", evaluacionId);
+  if (errRollback) {
+    console.error(
+      "[guardarMarcasVerificacion] no se pudo deshacer el voto (fila huérfana):",
+      errRollback.message,
+    );
+  }
+  console.error("[guardarMarcasVerificacion]", error.message);
+  return "No se pudo guardar tu verificación de las observaciones. Inténtalo de nuevo.";
+}
+
+// ============================================================
+// registrarVerificacionAction
+// ============================================================
+
+/**
+ * Voto ligero de la verificación de observaciones menores: el miembro marca
+ * cada observación del acta anterior como atendida o no (con comentario si
+ * no) y da su conformidad. Cierra la votación igual que el voto pleno.
+ */
+export async function registrarVerificacionAction(
+  input: VerificacionInput,
+): Promise<ActionResult<VotoRegistrado>> {
+  const parsed = verificacionInputSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.errors[0]?.message ?? "Datos inválidos.",
+    };
+  }
+  const { protocoloId, voto, comentarioGlobal, marcas } = parsed.data;
+
+  const user = await obtenerUsuarioComite();
+  if (!user.ok) return user;
+
+  const admin = createAdminClient();
+  const check = await verificarProtocoloVotable(admin, protocoloId);
+  if (!check.ok) return check;
+
+  if (check.protocolo.investigador_principal_id === user.usuarioId) {
+    return {
+      ok: false,
+      error:
+        "Eres el Investigador Principal de este protocolo. Debes abstenerte por conflicto de interés.",
+    };
+  }
+
+  const rondaActual = check.protocolo.ronda_actual ?? 1;
+  const contexto = await obtenerContextoRonda(protocoloId, rondaActual, admin);
+  if (
+    !contexto.disponible ||
+    contexto.tipoRonda !== "verificacion_menores" ||
+    contexto.observaciones.length === 0
+  ) {
+    return {
+      ok: false,
+      error:
+        "Este protocolo no está en verificación de observaciones menores. Recarga el expediente.",
+    };
+  }
+
+  const { data: yaVoto } = await admin
+    .from("evaluaciones")
+    .select("id")
+    .eq("protocolo_id", protocoloId)
+    .eq("miembro_id", user.usuarioId)
+    .eq("ronda", rondaActual)
+    .maybeSingle();
+  if (yaVoto) {
+    return { ok: false, error: "Ya registraste tu verificación en esta ronda." };
+  }
+
+  const validacion = validarVerificacion({
+    observaciones: contexto.observaciones,
+    marcas,
+    voto,
+    modalidad: "verificacion_menores",
+    comentarioGlobal,
+  });
+  if (!validacion.ok) return { ok: false, error: validacion.error };
+
+  const { data: cabecera, error: errCab } = await admin
+    .from("evaluaciones")
+    .insert({
+      protocolo_id: protocoloId,
+      miembro_id: user.usuarioId,
+      voto_global: voto,
+      comentario_global: (comentarioGlobal ?? "").trim() || null,
+      conflicto_interes: false,
+      motivo_abstencion: null,
+      ronda: rondaActual,
+    })
+    .select("id, votado_at")
+    .single();
+  if (errCab || !cabecera) {
+    return {
+      ok: false,
+      error: errCab?.message ?? "No se pudo guardar tu verificación.",
+    };
+  }
+
+  const errMarcas = await guardarMarcasVerificacion(admin, cabecera.id, marcas);
+  if (errMarcas) return { ok: false, error: errMarcas };
+
+  const noAtendidas = marcas.filter((m) => !m.atendida).length;
+  const { error: errEvt } = await admin.from("protocolo_eventos").insert({
+    protocolo_id: protocoloId,
+    tipo: "voto_emitido",
+    descripcion:
+      voto === "aprobar"
+        ? "Verificación de observaciones registrada por miembro del comité: conforme."
+        : "Verificación de observaciones registrada por miembro del comité: persisten observaciones.",
+    actor_id: user.usuarioId,
+    datos: {
+      voto_global: voto,
+      modalidad: "verificacion_menores",
+      observaciones_no_atendidas: noAtendidas,
+      ronda: rondaActual,
+    },
+  });
+  if (errEvt) console.error("[bitácora] voto_emitido (verificación):", errEvt.message);
+
+  const cierre = await cerrarTrasVoto(protocoloId, admin);
+
+  revalidatePath(`/comite/protocolo/${protocoloId}`);
+  revalidatePath("/comite/bandeja");
+  revalidatePath("/presidencia");
+  return {
+    ok: true,
+    data: {
+      evaluacionId: cabecera.id,
+      voto,
       votadoAt: (cabecera.votado_at as string | null) ?? new Date().toISOString(),
       cierre,
     },

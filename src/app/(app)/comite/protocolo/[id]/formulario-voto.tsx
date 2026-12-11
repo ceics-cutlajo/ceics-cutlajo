@@ -24,6 +24,16 @@ import {
   resumenConteo,
 } from "@/lib/evaluaciones/etiquetas";
 import { useToast, type ToastApi } from "@/components/ui/toast";
+import {
+  CamposVerificacion,
+  FormularioVerificacion,
+  MarcasRegistradas,
+  aMarcas,
+  errorMarcas,
+  marcasIniciales,
+  type EstadoMarcas,
+  type VerificacionRonda,
+} from "./verificacion";
 import { Aviso } from "@/components/ui/aviso";
 import { Spinner } from "@/components/ui/spinner";
 
@@ -42,6 +52,12 @@ type Props = {
   esPresidente: boolean;
   evaluacionPrevia: EvaluacionConBloques | null;
   progresoVotacion: Progreso;
+  /**
+   * Observaciones del acta anterior por verificar en esta ronda. Null en la
+   * ronda 1, si el acta no enlistó observaciones o si la migración 028 aún no
+   * está aplicada.
+   */
+  verificacion?: VerificacionRonda | null;
 };
 
 const ESTADO_VOTACION_ABIERTA = "en_revision_comite";
@@ -96,6 +112,8 @@ const VOTOS_FINALES: TipoVoto[] = [
 ];
 
 export function FormularioVoto(props: Props) {
+  const toast = useToast();
+  const verificacion = props.verificacion ?? null;
   // Vive en este envoltorio (que no se desmonta al refrescarse los datos) para
   // que la constancia siga visible cuando el formulario es sustituido por el
   // resumen del voto.
@@ -118,6 +136,7 @@ export function FormularioVoto(props: Props) {
         evaluacion={props.evaluacionPrevia}
         progreso={props.progresoVotacion}
         recienEmitido={recienEmitido}
+        verificacion={verificacion}
         pie={pie}
       />
     );
@@ -180,12 +199,29 @@ export function FormularioVoto(props: Props) {
       />
     );
   }
+  // Observaciones menores: voto ligero. No espera al pre-dictamen (que en
+  // esta modalidad es solo un apoyo) ni repite los 11 bloques.
+  if (verificacion?.tipoRonda === "verificacion_menores") {
+    return (
+      <FormularioVerificacion
+        protocoloId={props.protocoloId}
+        verificacion={verificacion}
+        progreso={props.progresoVotacion}
+        onRegistrado={(v) => {
+          setRecienEmitido(v);
+          avisarVotoRegistrado(toast, v);
+        }}
+        pie={pie}
+      />
+    );
+  }
   if (!props.preDictamen) return enEspera;
   return (
     <FormularioVotoCompleto
       protocoloId={props.protocoloId}
       preDictamen={props.preDictamen}
       progreso={props.progresoVotacion}
+      verificacion={verificacion}
       onEmitido={setRecienEmitido}
       pie={pie}
     />
@@ -207,12 +243,15 @@ function FormularioVotoCompleto({
   protocoloId,
   preDictamen,
   progreso,
+  verificacion,
   onEmitido,
   pie,
 }: {
   protocoloId: string;
   preDictamen: PreDictamen;
   progreso: Progreso;
+  /** Re-evaluación: observaciones del acta anterior que hay que verificar. */
+  verificacion: VerificacionRonda | null;
   onEmitido: (v: VotoRegistrado) => void;
   pie: React.ReactNode;
 }) {
@@ -221,6 +260,12 @@ function FormularioVotoCompleto({
   const [error, setError] = useState<string | null>(null);
   const [comentarioGlobal, setComentarioGlobal] = useState("");
   const [confirmando, setConfirmando] = useState(false);
+  const [marcas, setMarcas] = useState<EstadoMarcas>(() =>
+    marcasIniciales(verificacion?.observaciones ?? []),
+  );
+  const errorVerificacion = verificacion
+    ? errorMarcas(marcas, verificacion.observaciones)
+    : null;
 
   const [bloques, setBloques] = useState<Record<Categoria, EstadoBloque>>(() => {
     const inicial = {} as Record<Categoria, EstadoBloque>;
@@ -332,6 +377,11 @@ function FormularioVotoCompleto({
       setConfirmando(false);
       return;
     }
+    if (errorVerificacion) {
+      setError(errorVerificacion);
+      setConfirmando(false);
+      return;
+    }
     setError(null);
     startTransition(async () => {
       const res = await registrarEvaluacionAction({
@@ -339,6 +389,9 @@ function FormularioVotoCompleto({
         comentarioGlobal: comentarioGlobal.trim() || null,
         bloques: bloquesArray,
         votoFinal: votoEfectivo,
+        verificacion: verificacion
+          ? aMarcas(marcas, verificacion.observaciones)
+          : undefined,
       });
       if (!res.ok) {
         setError(res.error);
@@ -419,6 +472,25 @@ function FormularioVotoCompleto({
         </p>
       </div>
 
+      {verificacion && (
+        <div className="mt-5 rounded-md border border-info/30 bg-info-soft/30 px-4 py-4">
+          <span className="text-eyebrow text-info">
+            Verificación de observaciones
+          </span>
+          <p className="mt-1 text-sm leading-relaxed text-ink-700">
+            Además de los 11 bloques, indica si cada observación
+            {verificacion.oficio ? ` del oficio ${verificacion.oficio}` : ""} quedó
+            atendida en la versión corregida.
+          </p>
+          <CamposVerificacion
+            verificacion={verificacion}
+            estado={marcas}
+            onCambio={setMarcas}
+            deshabilitado={pending}
+          />
+        </div>
+      )}
+
       <div className="mt-5 space-y-3">
         {CATEGORIAS.map((cat) => (
           <BloqueVotoCard
@@ -473,6 +545,12 @@ function FormularioVotoCompleto({
         </div>
       )}
 
+      {errorVerificacion && (
+        <div className="mt-4 rounded-md border border-warn/30 bg-warn-soft px-4 py-3 text-xs text-warn">
+          {errorVerificacion}
+        </div>
+      )}
+
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-ink-150 pt-5">
         <p className="max-w-md text-xs text-ink-500">
           Tu voto será <strong>inmutable</strong> una vez emitido. Revísalo bien
@@ -482,7 +560,11 @@ function FormularioVotoCompleto({
           <button
             type="button"
             onClick={() => setConfirmando(true)}
-            disabled={erroresValidacion.length > 0 || avisoVotoSinSustento != null}
+            disabled={
+              erroresValidacion.length > 0 ||
+              avisoVotoSinSustento != null ||
+              errorVerificacion != null
+            }
             className="btn-primary px-5 disabled:cursor-not-allowed"
           >
             Emitir voto
@@ -715,12 +797,14 @@ function ResumenVotoEmitido({
   evaluacion,
   progreso,
   recienEmitido,
+  verificacion,
   pie,
 }: {
   evaluacion: EvaluacionConBloques;
   progreso: Progreso;
   /** Presente solo justo después de votar en esta misma visita. */
   recienEmitido: VotoRegistrado | null;
+  verificacion: VerificacionRonda | null;
   pie: React.ReactNode;
 }) {
   const ref = useRef<HTMLElement>(null);
@@ -777,6 +861,10 @@ function ResumenVotoEmitido({
           <span className="font-medium">Motivo: </span>
           {evaluacion.motivo_abstencion}
         </p>
+      )}
+
+      {!evaluacion.conflicto_interes && verificacion && (
+        <MarcasRegistradas verificacion={verificacion} />
       )}
 
       {!evaluacion.conflicto_interes && evaluacion.bloques.length > 0 && (

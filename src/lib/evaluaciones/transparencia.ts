@@ -7,6 +7,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { listarMiembrosElegiblesComite, type MiembroComite } from "./queries";
 import type { TipoVoto } from "./types";
+import { derivarTipoRonda, etiquetaRonda } from "@/lib/reevaluacion/reglas";
 
 export type EstadoVotoMiembro = "voto" | "pendiente" | "conflicto";
 
@@ -36,6 +37,29 @@ type EvaluacionResumen = {
   votado_at: string | null;
 };
 
+/**
+ * Ronda cuyos votos se muestran. Normalmente la ronda en curso; la
+ * ratificación menor (sin votación propia) conserva la de la ronda anterior.
+ * `propias` son las evaluaciones de ESE protocolo.
+ */
+export function rondaMostrada(
+  contexto: Pick<ContextoVotacion, "ronda_actual" | "estado">,
+  propias: { ronda: number }[],
+): number {
+  const rondaActual = contexto.ronda_actual ?? 1;
+  const heredaVotos = [
+    "correcciones_menores",
+    "aprobado",
+    "aprobado_con_observaciones",
+  ].includes(contexto.estado);
+  return heredaVotos && !propias.some((e) => e.ronda === rondaActual)
+    ? Math.max(
+        0,
+        ...propias.filter((e) => e.ronda <= rondaActual).map((e) => e.ronda),
+      )
+    : rondaActual;
+}
+
 /** Una sola ronda por expediente. La ratificación menor conserva la votación
  * que la sustenta; una nueva revisión del comité comienza con votos pendientes.
  */
@@ -45,19 +69,7 @@ export function construirResumenVotos(
   evaluaciones: EvaluacionResumen[],
 ): VotoMiembro[] {
   const propias = evaluaciones.filter((e) => e.protocolo_id === contexto.id);
-  const rondaActual = contexto.ronda_actual ?? 1;
-  const heredaVotos = [
-    "correcciones_menores",
-    "aprobado",
-    "aprobado_con_observaciones",
-  ].includes(contexto.estado);
-  const ronda =
-    heredaVotos && !propias.some((e) => e.ronda === rondaActual)
-      ? Math.max(
-          0,
-          ...propias.filter((e) => e.ronda <= rondaActual).map((e) => e.ronda),
-        )
-      : rondaActual;
+  const ronda = rondaMostrada(contexto, propias);
   const porMiembro = new Map(
     propias.filter((e) => e.ronda === ronda).map((e) => [e.miembro_id, e]),
   );
@@ -101,11 +113,14 @@ export function construirResumenVotos(
 /** Carga acotada por lotes, nunca una tanda de peticiones por expediente.
  * Los llamadores privados deben autorizar el acceso antes de proporcionar IDs.
  * contextoPre reutiliza los IP/coautores/rondas que ya cargó la bandeja o detalle.
+ * Si se entrega `rondasMostradas`, se anota ahí la ronda cuyos votos se
+ * devuelven para cada protocolo (ver `rondaMostrada`).
  */
 export async function resumenVotacionProtocolos(
   protocoloIds: string[],
   miembrosPre?: MiembroComite[],
   contextoPre?: ContextoVotacion[],
+  rondasMostradas?: Map<string, number>,
 ): Promise<Map<string, VotoMiembro[]>> {
   const ids = [...new Set(protocoloIds)];
   if (!ids.length) return new Map();
@@ -196,15 +211,11 @@ export async function resumenVotacionProtocolos(
       lista.push(e);
       porProtocolo.set(e.protocolo_id, lista);
     }
-    for (const contexto of contextos)
-      resultado.set(
-        contexto.id,
-        construirResumenVotos(
-          contexto,
-          miembros,
-          porProtocolo.get(contexto.id) ?? [],
-        ),
-      );
+    for (const contexto of contextos) {
+      const propias = porProtocolo.get(contexto.id) ?? [];
+      rondasMostradas?.set(contexto.id, rondaMostrada(contexto, propias));
+      resultado.set(contexto.id, construirResumenVotos(contexto, miembros, propias));
+    }
   }
   return resultado;
 }
@@ -213,6 +224,7 @@ export async function resumenVotacionProtocolo(
   protocoloId: string,
   miembrosPre?: MiembroComite[],
   contextoPre?: ContextoVotacion,
+  rondasMostradas?: Map<string, number>,
 ): Promise<VotoMiembro[]> {
   return (
     (
@@ -220,6 +232,7 @@ export async function resumenVotacionProtocolo(
         [protocoloId],
         miembrosPre,
         contextoPre ? [contextoPre] : undefined,
+        rondasMostradas,
       )
     ).get(protocoloId) ?? []
   );
@@ -232,6 +245,10 @@ export type ProtocoloVotacionPublico = {
   estado: string;
   submittedAt: string | null;
   votos: VotoMiembro[];
+  /** "Re-evaluación · ronda 2" cuando los votos mostrados son de esa ronda. */
+  rotuloRonda: string | null;
+  /** Los votos mostrados son de una verificación de observaciones menores. */
+  verificacionLigera: boolean;
 };
 
 // Estados en los que ya hay (o hubo) votación del comité que mostrar.
@@ -251,23 +268,56 @@ export async function listarVotacionPublica(): Promise<
   const admin = createAdminClient();
   const { data: prots } = await admin
     .from("protocolos")
-    .select("id, clave, titulo, estado, submitted_at")
+    .select("id, clave, titulo, estado, submitted_at, ronda_actual")
     .in("estado", ESTADOS_CON_VOTACION as unknown as string[])
     .order("submitted_at", { ascending: false, nullsFirst: false });
 
   if (!prots || prots.length === 0) return [];
 
   const miembros = await listarMiembrosElegiblesComite();
+  const rondasMostradas = new Map<string, number>();
   const votos = await resumenVotacionProtocolos(
     prots.map((p) => p.id),
     miembros,
+    undefined,
+    rondasMostradas,
   );
-  return prots.map((p) => ({
-    id: p.id,
-    clave: p.clave,
-    titulo: p.titulo,
-    estado: p.estado,
-    submittedAt: p.submitted_at,
-    votos: votos.get(p.id) ?? [],
-  }));
+  // Votos de una ronda posterior a la primera: su modalidad sale del acta que
+  // la originó. (Si se heredan los votos de la ronda 1 no hay nada que rotular.)
+  const enRondaPosterior = prots.filter(
+    (p) => (p.ronda_actual ?? 1) > 1 && rondasMostradas.get(p.id) === p.ronda_actual,
+  );
+  const resolucionPrevia = new Map<string, string>();
+  if (enRondaPosterior.length > 0) {
+    const { data: actas } = await admin
+      .from("actas")
+      .select("protocolo_id, ronda, resolucion")
+      .in(
+        "protocolo_id",
+        enRondaPosterior.map((p) => p.id),
+      );
+    for (const p of enRondaPosterior) {
+      const previa = (actas ?? []).find(
+        (a) => a.protocolo_id === p.id && a.ronda === (p.ronda_actual ?? 1) - 1,
+      );
+      if (previa?.resolucion) resolucionPrevia.set(p.id, previa.resolucion as string);
+    }
+  }
+  return prots.map((p) => {
+    const ronda = p.ronda_actual ?? 1;
+    const enVotacion = enRondaPosterior.some((x) => x.id === p.id);
+    const tipo = enVotacion
+      ? derivarTipoRonda(ronda, resolucionPrevia.get(p.id) ?? null)
+      : "inicial";
+    return {
+      id: p.id,
+      clave: p.clave,
+      titulo: p.titulo,
+      estado: p.estado,
+      submittedAt: p.submitted_at,
+      votos: votos.get(p.id) ?? [],
+      rotuloRonda: etiquetaRonda(tipo, ronda),
+      verificacionLigera: tipo === "verificacion_menores",
+    };
+  });
 }

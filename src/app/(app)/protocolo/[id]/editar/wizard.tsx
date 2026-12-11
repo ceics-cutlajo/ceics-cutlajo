@@ -25,7 +25,16 @@ import {
   enviarCorreccionesMenoresAction,
   eliminarBorradorAction,
 } from "@/lib/protocolos/actions";
-import { estaEnCorreccion, rondaEnPreparacion } from "@/lib/reevaluacion/reglas";
+import {
+  estaEnCorreccion,
+  rondaEnPreparacion,
+  type ObservacionActa,
+} from "@/lib/reevaluacion/reglas";
+import {
+  FormularioRespuestasObservaciones,
+  motivoBloqueoEnvio,
+  type EstadoRespuestas,
+} from "@/components/protocolos/formulario-respuestas-observaciones";
 import { useToast } from "@/components/ui/toast";
 import { Aviso } from "@/components/ui/aviso";
 import { Spinner } from "@/components/ui/spinner";
@@ -55,6 +64,17 @@ type WizardProps = {
   documentosHistorial?: DocumentoRow[];
   extraccion: ResultadoExtraccion | null;
   aviso: string | null;
+  /**
+   * En corrección: observaciones del acta y lo ya respondido. Null si no
+   * aplica (borrador, acta sin observaciones o migración 028 pendiente).
+   */
+  observacionesPorResponder?: ObservacionesPorResponder | null;
+};
+
+type ObservacionesPorResponder = {
+  oficio: string | null;
+  observaciones: ObservacionActa[];
+  respuestas: { numero: number; respuesta: string }[];
 };
 
 /** Avisos que llegan por la URL al entrar al asistente (resultado de la IA). */
@@ -87,6 +107,7 @@ export function ProtocoloWizard({
   documentosHistorial = [],
   extraccion,
   aviso,
+  observacionesPorResponder = null,
 }: WizardProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -299,6 +320,7 @@ export function ProtocoloWizard({
             enCorreccion={enCorreccion}
             esMenores={esMenores}
             rondaPrep={rondaPrep}
+            observacionesPorResponder={observacionesPorResponder}
             onEnviar={() => {
               startTransition(async () => {
                 // Las observaciones menores tienen su propio carril; antes este
@@ -1546,6 +1568,7 @@ function PasoRevisarEnviar({
   enCorreccion,
   esMenores,
   rondaPrep,
+  observacionesPorResponder,
   onEnviar,
   onIr,
 }: {
@@ -1556,11 +1579,19 @@ function PasoRevisarEnviar({
   enCorreccion: boolean;
   esMenores: boolean;
   rondaPrep: number;
+  observacionesPorResponder: ObservacionesPorResponder | null;
   onEnviar: () => void;
   onIr: (p: Paso) => void;
 }) {
   // Confirmación dentro de la página (antes: cuadro confirm() del navegador).
   const [confirmando, setConfirmando] = useState(false);
+  // Respuestas a las observaciones del acta: obligatorias para enviar.
+  const [estadoRespuestas, setEstadoRespuestas] = useState<EstadoRespuestas | null>(
+    null,
+  );
+  const bloqueoRespuestas = observacionesPorResponder
+    ? motivoBloqueoEnvio(estadoRespuestas)
+    : null;
   const hayVersionNueva = documentos.some((d) => d.ronda === rondaPrep);
   const obligatorios = documentosObligatorios({
     tipo_investigacion_id: protocolo.tipo_investigacion_id ?? "clinica",
@@ -1739,6 +1770,24 @@ function PasoRevisarEnviar({
         </div>
       )}
 
+      {observacionesPorResponder && (
+        <section className="rounded-md border border-ink-200 bg-white p-4">
+          <FormularioRespuestasObservaciones
+            protocoloId={protocolo.id}
+            oficio={observacionesPorResponder.oficio}
+            observaciones={observacionesPorResponder.observaciones}
+            respuestasIniciales={observacionesPorResponder.respuestas}
+            onEstado={setEstadoRespuestas}
+          />
+        </section>
+      )}
+
+      {todoListo && bloqueoRespuestas && (
+        <div className="rounded-md border border-warn/20 bg-warn-soft px-4 py-3 text-sm text-warn">
+          {bloqueoRespuestas}
+        </div>
+      )}
+
       {enCorreccion && todoListo && !hayVersionNueva && (
         <Aviso tono="info" titulo="No has subido ninguna versión corregida">
           Si las observaciones del acta pedían cambios en algún documento, súbelo
@@ -1789,7 +1838,7 @@ function PasoRevisarEnviar({
           <button
             type="button"
             onClick={() => setConfirmando(true)}
-            disabled={pending || !todoListo}
+            disabled={pending || !todoListo || bloqueoRespuestas != null}
             className="btn-primary"
           >
             {enCorreccion ? "Enviar correcciones al CEICS →" : "Enviar al CEICS →"}

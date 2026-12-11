@@ -32,7 +32,13 @@ import {
   buildUserMessageResumenObservaciones,
   type VozMiembro,
   type MaterialPreDictamen,
+  type ObservacionPendiente,
 } from "@/lib/ia/prompt-resumen-observaciones";
+import {
+  listarVerificacionRonda,
+  obtenerContextoRonda,
+} from "@/lib/reevaluacion/queries";
+import { resumirVerificacion } from "@/lib/reevaluacion/reglas";
 import { resumenObservacionesSchema } from "@/lib/ia/schema-resumen-observaciones";
 import { resolucionDesdeRecomendacion } from "@/lib/actas/schemas";
 import { ETIQUETAS_CATEGORIA, type Categoria } from "@/lib/checklist";
@@ -195,13 +201,41 @@ export async function POST(req: NextRequest) {
     rondaActual,
   );
 
+  // 6.6 Rondas posteriores: observaciones del acta anterior que algún miembro
+  // marcó como NO atendidas al verificar (migración 028). Son la materia prima
+  // más directa de las observaciones de esta ronda.
+  let pendientes: ObservacionPendiente[] = [];
+  if (rondaActual > 1) {
+    const contexto = await obtenerContextoRonda(body.protocoloId, rondaActual, admin);
+    if (contexto.disponible && contexto.observaciones.length > 0) {
+      const respuestas = new Map(
+        contexto.respuestas.map((r) => [r.numero, r.respuesta]),
+      );
+      pendientes = resumirVerificacion(
+        contexto.observaciones,
+        await listarVerificacionRonda(body.protocoloId, rondaActual, admin),
+      )
+        .filter((m) => m.noAtendidas > 0)
+        .map((m) => ({
+          numero: m.numero,
+          texto: m.texto,
+          respuesta: respuestas.get(m.numero) ?? "",
+          noAtendidas: m.noAtendidas,
+          verificaron: m.atendidas + m.noAtendidas,
+          comentarios: m.comentarios,
+        }));
+    }
+  }
+
   // ¿Hay algo que sintetizar?
-  const hayContenido = voces.some(
-    (v) =>
-      (v.comentario_global && v.comentario_global.trim().length > 0) ||
-      (v.motivo_abstencion && v.motivo_abstencion.trim().length > 0) ||
-      v.bloques.length > 0,
-  );
+  const hayContenido =
+    pendientes.length > 0 ||
+    voces.some(
+      (v) =>
+        (v.comentario_global && v.comentario_global.trim().length > 0) ||
+        (v.motivo_abstencion && v.motivo_abstencion.trim().length > 0) ||
+        v.bloques.length > 0,
+    );
   if (!hayContenido && !materialPre) {
     return NextResponse.json({
       ok: true,
@@ -229,6 +263,7 @@ export async function POST(req: NextRequest) {
             clave: prot.clave ?? "(sin clave)",
             resolucion,
             voces,
+            pendientes,
             preDictamen: materialPre,
           }),
         },

@@ -14,7 +14,14 @@ import { Spinner } from "@/components/ui/spinner";
  * edición) y anuncia el resultado con un aviso; la página se actualiza sola
  * porque la acción revalida la ruta.
  */
-export function BotonEnviarCorrecciones({ protocoloId }: { protocoloId: string }) {
+export function BotonEnviarCorrecciones({
+  protocoloId,
+  bloqueo = null,
+}: {
+  protocoloId: string;
+  /** Motivo por el que aún no se puede enviar (respuestas pendientes). */
+  bloqueo?: string | null;
+}) {
   const toast = useToast();
   const [pending, startTransition] = useTransition();
   const [confirmando, setConfirmando] = useState(false);
@@ -27,7 +34,9 @@ export function BotonEnviarCorrecciones({ protocoloId }: { protocoloId: string }
       if (r.ok) {
         toast.exito(
           "Correcciones enviadas al CEICS",
-          "Te enviamos un acuse de recibo por correo.",
+          r.data?.modalidad === "verificacion_comite"
+            ? "Se avisó a los miembros del comité para que las verifiquen. Te enviamos un acuse de recibo por correo."
+            : "Te enviamos un acuse de recibo por correo.",
         );
       } else {
         setConfirmando(false);
@@ -68,7 +77,7 @@ export function BotonEnviarCorrecciones({ protocoloId }: { protocoloId: string }
       >
         Confirma que ya atendiste cada observación y que subiste la versión
         corregida de los documentos que cambiaron. Después de enviar ya no
-        podrás editar el protocolo.
+        podrás editar el protocolo ni tus respuestas.
       </Aviso>
     );
   }
@@ -78,10 +87,12 @@ export function BotonEnviarCorrecciones({ protocoloId }: { protocoloId: string }
       <button
         type="button"
         onClick={() => setConfirmando(true)}
-        className="btn-primary text-sm"
+        disabled={bloqueo != null}
+        className="btn-primary text-sm disabled:cursor-not-allowed"
       >
         Enviar correcciones al CEICS
       </button>
+      {bloqueo && <p className="text-xs text-ink-600">{bloqueo}</p>}
       {error && (
         <p role="alert" className="text-xs text-bad">
           {error}

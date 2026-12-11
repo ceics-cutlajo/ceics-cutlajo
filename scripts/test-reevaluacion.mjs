@@ -53,6 +53,7 @@ const reglas = cargar("src/lib/reevaluacion/reglas.ts");
 const nota = cargar("src/lib/actas/nota-reevaluacion.ts");
 const bandeja = cargar("src/lib/protocolos/clasificar-bandeja.ts");
 const timeline = cargar("src/lib/timeline/derivar-etapa.ts");
+const promptBorrador = cargar("src/lib/ia/prompt-resumen-observaciones.ts");
 
 // ---------------------------------------------------------------------------
 // Observaciones del acta
@@ -369,6 +370,59 @@ test("respuestas: el investigador debe responder todas las observaciones", () =>
   assert.deepEqual(reglas.validarRespuestasInvestigador([], []), { ok: true });
 });
 
+test("respuestas: el aviso de faltantes nombra las observaciones pendientes", () => {
+  assert.match(reglas.mensajeRespuestasFaltantes([2]), /responde la observación 2 del acta/);
+  assert.match(
+    reglas.mensajeRespuestasFaltantes([2, 3]),
+    /responde las observaciones 2 y 3 del acta/,
+  );
+  assert.match(reglas.mensajeRespuestasFaltantes([1, 2, 5]), /las observaciones 1, 2 y 5/);
+});
+
+test("respuestas: la IA recibe cada observación con lo que respondió el investigador", () => {
+  const texto = reglas.textoObservacionesConRespuestas(
+    [
+      { numero: 1, texto: "Detallar el cronograma." },
+      { numero: 2, texto: "Anexar la carta del sitio." },
+    ],
+    [{ numero: 1, respuesta: "  Se agregó en la sección 7.  " }],
+  );
+  assert.equal(
+    texto,
+    "1. Detallar el cronograma.\n   Respuesta del investigador: Se agregó en la sección 7.\n" +
+      "2. Anexar la carta del sitio.\n   Respuesta del investigador: (sin respuesta)",
+  );
+});
+
+test("borrador del acta: lo que el comité marcó como no atendido va con su explicación", () => {
+  const base = {
+    titulo: "Protocolo ficticio",
+    clave: "2026-001",
+    resolucion: "CONDICIONADO A MODIFICACIONES MAYORES",
+    voces: [],
+    preDictamen: null,
+  };
+  const sin = promptBorrador.buildUserMessageResumenObservaciones(base);
+  assert.ok(!sin.includes("CONSIDERA NO ATENDIDAS"));
+  const con = promptBorrador.buildUserMessageResumenObservaciones({
+    ...base,
+    pendientes: [
+      {
+        numero: 2,
+        texto: "Anexar la carta del sitio.",
+        respuesta: "",
+        noAtendidas: 3,
+        verificaron: 4,
+        comentarios: ["La carta no trae firma."],
+      },
+    ],
+  });
+  assert.ok(con.includes("CONSIDERA NO ATENDIDAS"));
+  assert.ok(con.includes("Observación 2 · no atendida según 3 de 4 miembros"));
+  assert.ok(con.includes("Respuesta del investigador: (sin respuesta)"));
+  assert.ok(con.includes("Qué falta: La carta no trae firma."));
+});
+
 test("verificación: cada observación se marca una vez y lo no atendido se explica", () => {
   const base = { observaciones: OBS, modalidad: "verificacion_menores" };
   assert.equal(
@@ -622,6 +676,58 @@ test("línea de tiempo: la ronda 1 conserva su recorrido", () => {
     }).etapaActual,
     5,
   );
+});
+
+test("línea de tiempo: con observaciones menores la etapa en curso es «Correcciones»", () => {
+  const t = timeline.derivarTimeline({
+    estado: "aprobado_con_observaciones",
+    submitted_at: "2026-12-01T10:00:00Z",
+    versionMaxPreInforme: 1,
+    rondaActual: 1,
+  });
+  assert.equal(t.etapaActual, 4);
+  const estado = (n) => t.etapas.find((e) => e.numero === n).estado;
+  assert.equal(estado(3), "completada");
+  assert.equal(estado(4), "actual");
+  // Falta la verificación del comité y el acta final: nada de eso está hecho.
+  assert.equal(estado(5), "pendiente");
+  assert.equal(estado(6), "pendiente");
+  assert.equal(estado(7), "pendiente");
+});
+
+test("línea de tiempo: la verificación de observaciones menores es la etapa 5 y conserva su modalidad", () => {
+  const t = timeline.derivarTimeline({
+    estado: "en_revision_comite",
+    submitted_at: "2026-12-05T10:00:00Z",
+    versionMaxPreInforme: 1,
+    rondaActual: 2,
+    tipoRonda: "verificacion_menores",
+  });
+  assert.equal(t.etapaActual, 5);
+  assert.equal(t.tipoRonda, "verificacion_menores");
+  assert.equal(t.etapas.find((e) => e.numero === 4).estado, "completada");
+  // Quien no informa la modalidad no rompe nada.
+  assert.equal(
+    timeline.derivarTimeline({
+      estado: "aprobado",
+      submitted_at: null,
+      versionMaxPreInforme: 1,
+    }).tipoRonda,
+    null,
+  );
+});
+
+test("línea de tiempo: un protocolo aprobado sin ciclo de correcciones no muestra las etapas 4 y 5", () => {
+  const t = timeline.derivarTimeline({
+    estado: "aprobado",
+    submitted_at: "2026-12-01T10:00:00Z",
+    versionMaxPreInforme: 1,
+    rondaActual: 1,
+  });
+  assert.equal(t.etapaActual, 7);
+  assert.equal(t.etapas.find((e) => e.numero === 4).estado, "no_aplica");
+  assert.equal(t.etapas.find((e) => e.numero === 5).estado, "no_aplica");
+  assert.equal(t.etapas.find((e) => e.numero === 6).estado, "completada");
 });
 
 // ---------------------------------------------------------------------------

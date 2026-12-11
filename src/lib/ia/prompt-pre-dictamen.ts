@@ -123,6 +123,11 @@ type DatosProtocolo = {
   documentos: { etiqueta: string; texto: string }[];
   /** Observaciones del comité en la ronda previa (solo re-evaluación, ronda > 1). */
   observaciones_previas?: string | null;
+  /**
+   * `observaciones_previas` trae, bajo cada observación, la respuesta del
+   * investigador (qué dice haber cambiado y dónde).
+   */
+  observaciones_previas_con_respuestas?: boolean;
 };
 
 export function buildUserMessagePreDictamen(
@@ -143,7 +148,12 @@ export function buildUserMessagePreDictamen(
         `Conforme a la regla R16, VERIFICA punto por punto si cada observación fue atendida en esta versión ` +
         `(revisa el protocolo y los DOCUMENTOS DEL PAQUETE, incluidos los anexos). ` +
         `Para cada observación NO atendida o atendida de forma insuficiente, añade una entrada a "observaciones_criticas" ` +
-        `que EMPIECE con "Observación previa NO atendida:". Observaciones del comité:\n\n${datos.observaciones_previas}\n`,
+        `que EMPIECE con "Observación previa NO atendida:". ` +
+        (datos.observaciones_previas_con_respuestas
+          ? `Bajo cada observación aparece la RESPUESTA DEL INVESTIGADOR (qué dice haber cambiado y dónde): ` +
+            `úsala para localizar el cambio, pero NO la des por cierta; confirma en los documentos que el cambio existe y es suficiente. `
+          : "") +
+        `Observaciones del comité:\n\n${datos.observaciones_previas}\n`,
     );
   }
 

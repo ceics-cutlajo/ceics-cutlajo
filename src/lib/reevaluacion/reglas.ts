@@ -296,6 +296,43 @@ export function validarRespuestasInvestigador(
   return faltantes.length === 0 ? { ok: true } : { ok: false, faltantes };
 }
 
+/**
+ * Observaciones numeradas con la respuesta del investigador bajo cada una,
+ * en texto plano (para el análisis de la IA y los correos).
+ */
+export function textoObservacionesConRespuestas(
+  observaciones: ObservacionActa[],
+  respuestas: RespuestaObservacion[],
+): string {
+  const porNumero = new Map<number, string>();
+  for (const r of respuestas) porNumero.set(r.numero, (r.respuesta ?? "").trim());
+  return observaciones
+    .map((o) => {
+      const respuesta = porNumero.get(o.numero) ?? "";
+      return `${o.numero}. ${o.texto}\n   Respuesta del investigador: ${
+        respuesta.length > 0 ? respuesta : "(sin respuesta)"
+      }`;
+    })
+    .join("\n");
+}
+
+/** Lista en español: "2", "2 y 3", "1, 2 y 5". */
+function enumerar(numeros: number[]): string {
+  const n = [...numeros].sort((a, b) => a - b).map(String);
+  if (n.length <= 1) return n.join("");
+  return `${n.slice(0, -1).join(", ")} y ${n[n.length - 1]}`;
+}
+
+/** Mensaje para el investigador cuando intenta enviar sin responder todo. */
+export function mensajeRespuestasFaltantes(faltantes: number[]): string {
+  if (faltantes.length === 0) return "";
+  const cuales =
+    faltantes.length === 1
+      ? `la observación ${enumerar(faltantes)}`
+      : `las observaciones ${enumerar(faltantes)}`;
+  return `Antes de enviar, responde ${cuales} del acta: indica qué cambiaste y en qué documento o sección (mínimo ${MIN_CARACTERES_RESPUESTA} caracteres por respuesta).`;
+}
+
 export type MarcaVerificacion = {
   numero: number;
   atendida: boolean;

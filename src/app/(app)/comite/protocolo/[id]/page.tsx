@@ -24,6 +24,11 @@ import {
   etiquetaRonda,
   parsearObservacionesActa,
 } from "@/lib/reevaluacion/reglas";
+import {
+  obtenerContextoRonda,
+  obtenerMarcasEvaluacion,
+} from "@/lib/reevaluacion/queries";
+import type { VerificacionRonda } from "./verificacion";
 
 export const dynamic = "force-dynamic";
 
@@ -74,6 +79,7 @@ export default async function ComiteProtocoloPage({
     evaluacionesEmitidas,
     acta,
     actaPrevResp,
+    contextoRonda,
   ] = await Promise.all([
     admin
       .from("pre_informes")
@@ -103,6 +109,9 @@ export default async function ComiteProtocoloPage({
           .limit(1)
           .maybeSingle()
       : Promise.resolve({ data: null }),
+    // Respuestas del investigador y disponibilidad de la verificación por
+    // observación (migración 028).
+    rondaActualProt > 1 ? obtenerContextoRonda(id, rondaActualProt, admin) : null,
   ]);
   // El pre-dictamen es POR RONDA (version = ronda). Antes se usaba el más
   // reciente de cualquier ronda: en la ronda 2 aparecía el de la ronda 1, la
@@ -151,12 +160,6 @@ export default async function ComiteProtocoloPage({
     ...d,
     urlDescarga: `/api/documentos/${d.id}`,
   }));
-  const timeline = derivarTimeline({
-    estado: datos.protocolo.estado,
-    submitted_at: datos.protocolo.submitted_at,
-    versionMaxPreInforme: preInformeUltimo?.version ?? 0,
-    rondaActual: rondaActualProt,
-  });
   const pdfUrl = acta?.pdf_storage_path ? `/api/actas/${acta.id}` : null;
   const actaPrev = actaPrevResp.data;
   const observacionesPrevias = actaPrev?.observaciones
@@ -168,18 +171,54 @@ export default async function ComiteProtocoloPage({
   const tipoRonda = derivarTipoRonda(
     rondaActualProt,
     (actaPrev?.resolucion as string | null) ?? null,
+    // Con la migración 028 la modalidad queda registrada al abrir la ronda.
+    (datos.protocolo as { tipo_ronda?: string | null }).tipo_ronda ?? null,
   );
+  const timeline = derivarTimeline({
+    estado: datos.protocolo.estado,
+    submitted_at: datos.protocolo.submitted_at,
+    versionMaxPreInforme: preInformeUltimo?.version ?? 0,
+    rondaActual: rondaActualProt,
+    tipoRonda,
+  });
   // Carril heredado de observaciones menores: no hay votación ni pre-dictamen
   // nuevos; Presidencia (o Secretaría por delegación) ratifica.
   const esperaRatificacion = datos.protocolo.estado === "correcciones_menores";
   const rotuloRonda = esperaRatificacion
     ? `Correcciones menores · ronda ${rondaActualProt} · ratifica Presidencia`
     : etiquetaRonda(tipoRonda, rondaActualProt);
+  // Verificación por observación: solo si hay dónde guardarla (028) y el acta
+  // anterior enlistó observaciones. En el carril heredado no hay votación.
+  const respuestasInvestigador = new Map(
+    (contextoRonda?.respuestas ?? [])
+      .filter((r) => r.respuesta.trim().length > 0)
+      .map((r) => [r.numero, r.respuesta]),
+  );
+  const marcasPropias =
+    contextoRonda?.disponible && evaluacionPrevia
+      ? await obtenerMarcasEvaluacion(evaluacionPrevia.id, admin)
+      : [];
+  const verificacion: VerificacionRonda | null =
+    contextoRonda?.disponible &&
+    contextoRonda.observaciones.length > 0 &&
+    !esperaRatificacion
+      ? {
+          tipoRonda,
+          oficio: contextoRonda.actaPrevia?.numero_oficio ?? null,
+          observaciones: contextoRonda.observaciones,
+          respuestas: Object.fromEntries(respuestasInvestigador),
+          marcasPropias,
+        }
+      : null;
+  const esVerificacionLigera =
+    verificacion != null && tipoRonda === "verificacion_menores";
+
   // El acta más reciente puede ser de la ronda anterior (el investigador ya
   // reenvió correcciones y la ronda en curso aún no tiene dictamen).
   const actaEsDeRondaPrevia = acta != null && acta.ronda < rondaActualProt;
   const actaRecienEmitida =
     acta != null && !actaEsDeRondaPrevia && emitida === acta.numero_oficio;
+  const rondasMostradas = new Map<string, number>();
   const votosComite = await resumenVotacionProtocolo(id, miembrosElegibles, {
     id,
     ronda_actual: rondaActualProt,
@@ -188,7 +227,11 @@ export default async function ComiteProtocoloPage({
       ipUsuario?.email,
       ...datos.coInvestigadores.map((c) => c.email),
     ].filter((v): v is string => !!v),
-  });
+  }, rondasMostradas);
+  // El panel puede heredar los votos de la ronda anterior (ratificación sin
+  // votación): solo se rotula la modalidad si los votos son de la ronda en curso.
+  const panelDeRondaActual =
+    rondaActualProt > 1 && rondasMostradas.get(id) === rondaActualProt;
   // El banner se muestra cuando:
   //  - es Presidente y NO es IP del protocolo, o
   //  - es Secretario(a) y el Presidente titular SÍ es IP (delegación por COI).
@@ -275,7 +318,11 @@ export default async function ComiteProtocoloPage({
         />
       )}
       <section className="card p-6">
-        <PanelVotacionComite votos={votosComite} />
+        <PanelVotacionComite
+          votos={votosComite}
+          rotulo={panelDeRondaActual ? etiquetaRonda(tipoRonda, rondaActualProt) : null}
+          verificacionLigera={panelDeRondaActual && tipoRonda === "verificacion_menores"}
+        />
       </section>
       {observacionesPrevias && observacionesPrevias.lista.length > 0 && (
         <section className="card border border-info/40 bg-info-soft/40 p-6">
@@ -289,12 +336,16 @@ export default async function ComiteProtocoloPage({
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-ink-700">
             El comité solicitó estas correcciones en el oficio{" "}
-            <strong>{observacionesPrevias.numero_oficio}</strong>. Revisa en la
-            versión corregida de los documentos si cada una quedó atendida.
+            <strong>{observacionesPrevias.numero_oficio}</strong>.{" "}
+            {esVerificacionLigera
+              ? "Verifica en la versión corregida de los documentos si cada una quedó atendida y registra tu conformidad al final de esta página; no hace falta repetir la evaluación completa."
+              : "Revisa en la versión corregida de los documentos si cada una quedó atendida."}
             {preInformeRow
               ? " El pre-dictamen de esta ronda marca como «Observación previa NO atendida» las que la IA considera pendientes; es un apoyo, la valoración es tuya."
               : rondaEsperaPreDictamen
-                ? " El pre-dictamen de esta ronda aún se está generando."
+                ? esVerificacionLigera
+                  ? " El análisis de apoyo de la IA aún se está generando; no necesitas esperarlo para verificar."
+                  : " El pre-dictamen de esta ronda aún se está generando."
                 : ""}
           </p>
           <ol className="mt-3 space-y-2">
@@ -304,7 +355,17 @@ export default async function ComiteProtocoloPage({
                 className="flex gap-3 rounded-md border border-ink-150 bg-white px-4 py-3 text-sm leading-relaxed text-ink-800"
               >
                 <span className="font-semibold text-info">{o.numero}.</span>
-                <span>{o.texto}</span>
+                <span>
+                  {o.texto}
+                  {verificacion && (
+                    <span className="mt-2 block whitespace-pre-line rounded-md bg-bg-1 px-3 py-2 text-ink-700">
+                      <span className="font-medium text-ink-900">
+                        Respuesta del investigador:
+                      </span>{" "}
+                      {respuestasInvestigador.get(o.numero) ?? "Sin respuesta registrada."}
+                    </span>
+                  )}
+                </span>
               </li>
             ))}
           </ol>
@@ -323,6 +384,7 @@ export default async function ComiteProtocoloPage({
         rondaActual={rondaActualProt}
         evaluacionPrevia={evaluacionPrevia}
         progresoVotacion={progresoVotacion}
+        verificacion={verificacion}
         preInforme={preInformeRow ? aPreInforme(preInformeRow) : null}
         preInformeReferencia={
           preInformeReferencia ? aPreInforme(preInformeReferencia) : null

@@ -18,14 +18,22 @@
  *   (sin RESEND_API_KEY: los correos se omiten y solo se registran en consola)
  *
  * Qué emula: filtros y orden de PostgREST (del fixture base), INSERT/PATCH/
- * DELETE con `return=representation`, restricciones únicas (error 23505),
- * la función `siguiente_numero_oficio`, Storage (subir, bajar, firmar, borrar)
- * y la API de mensajes de la IA con respuestas válidas para el pre-dictamen y
- * el borrador de observaciones.
+ * DELETE con `return=representation`, `upsert` (`on_conflict` +
+ * `resolution=merge-duplicates`), restricciones únicas (error 23505) y de
+ * validación (23514), la función `siguiente_numero_oficio`, Storage (subir,
+ * bajar, firmar, borrar) y la API de mensajes de la IA con respuestas válidas
+ * para el pre-dictamen y el borrador de observaciones.
+ *
+ * Migración 028 (verificación de observaciones): por omisión el simulador la
+ * da por APLICADA. Con `/test/reset?esquema=sin028` se comporta como una base
+ * que aún no la tiene: las dos tablas nuevas responden PGRST205 y la columna
+ * `protocolos.tipo_ronda` no existe (PGRST204 al escribirla, 42703 al
+ * pedirla). Sirve para comprobar que la app tolera publicarse antes que la
+ * migración. `/test/reset?esquema=con028` regresa al modo completo.
  *
  * Rutas de apoyo para pruebas:
  *   GET /test/session?role=presidente|comite_secretario|comite_vocal|investigador
- *   GET /test/reset                        vuelve a sembrar los escenarios
+ *   GET /test/reset[?esquema=sin028|con028] vuelve a sembrar los escenarios
  *   GET /test/estado?tabla=protocolos      filas actuales de una tabla
  *   GET /test/ia                           peticiones recibidas por la IA sintética
  *   GET /test/errores                      peticiones que el simulador no supo atender
@@ -60,7 +68,12 @@ async function pdfConTexto(lineas) {
 // ---------------------------------------------------------------------------
 // Escenarios sembrados
 // ---------------------------------------------------------------------------
-const P = { enVotacion: 2001, menores: 2002, atorado: 2003, listoR2: 2004, conObs: 2005, borrador: 2006, aprobado: 2007 };
+const P = { enVotacion: 2001, menores: 2002, atorado: 2003, listoR2: 2004, conObs: 2005, borrador: 2006, aprobado: 2007, verif: 2008, heredado: 2009 };
+/** true = la base aún no tiene la migración 028 (ver encabezado). */
+let sin028 = false;
+const TABLAS_028 = ["protocolo_respuestas_observaciones", "evaluaciones_observaciones"];
+/** El escenario de verificación en curso solo puede existir con la 028. */
+const escenarios = () => Object.values(P).filter((n) => !(sin028 && n === P.verif));
 
 async function sembrar() {
   // Personas ficticias (con nombre legible para las capturas).
@@ -129,6 +142,7 @@ async function sembrar() {
     solicita_dispensa_consentimiento: false,
     recomendacion_comite: null,
     notificacion_presidente_at: null,
+    ...(sin028 ? {} : { tipo_ronda: "inicial" }),
     ...extra,
   });
 
@@ -161,6 +175,24 @@ async function sembrar() {
       fecha_aprobacion: dias(20).slice(0, 10),
       fecha_vencimiento: `${anio + 1}-11-20`,
     }),
+    // Carril anterior de observaciones menores: ya enviadas, esperan la
+    // ratificación de Presidencia. Debe seguir funcionando con y sin la 028.
+    prot(P.heredado, "correcciones_menores", {
+      titulo: "Correcciones menores por ratificar (carril anterior)",
+      ronda_actual: 2,
+      submitted_at: dias(1),
+      dictaminado_at: dias(10),
+    }),
+    ...(sin028
+      ? []
+      : [
+          prot(P.verif, "en_revision_comite", {
+            titulo: "Verificación de observaciones menores en curso (ronda 2)",
+            ronda_actual: 2,
+            submitted_at: dias(1),
+            tipo_ronda: "verificacion_menores",
+          }),
+        ]),
   ];
 
   fixture.protocolo_co_investigadores = [];
@@ -191,13 +223,13 @@ async function sembrar() {
       uploaded_by: investigador.id,
     });
   };
-  for (const n of Object.values(P)) {
+  for (const n of escenarios()) {
     for (const tipo of ["carta_presidente", "formato_protocolo", "delegacion", "cv_ip"]) {
       await agregarDoc(n, tipo, 1, [`Documento ficticio ${tipo}`, `VERSION-ORIGINAL-RONDA-1 del protocolo ${n}`], 30);
     }
   }
   // Versiones corregidas ya enviadas (rondas 2 en curso).
-  for (const n of [P.atorado, P.listoR2]) {
+  for (const n of [P.atorado, P.listoR2, P.verif, P.heredado].filter((x) => escenarios().includes(x))) {
     await agregarDoc(n, "formato_protocolo", 2, ["Formato de protocolo corregido", `VERSION-CORREGIDA-RONDA-2 del protocolo ${n}`], 1);
   }
 
@@ -233,9 +265,9 @@ async function sembrar() {
     duracion_segundos: 2,
   });
   fixture.pre_informes = [
-    ...[P.enVotacion, P.menores, P.atorado, P.listoR2, P.conObs, P.aprobado].map((n) =>
-      preInforme(n, 1, 25),
-    ),
+    ...[P.enVotacion, P.menores, P.atorado, P.listoR2, P.conObs, P.aprobado, P.verif, P.heredado]
+      .filter((n) => escenarios().includes(n))
+      .map((n) => preInforme(n, 1, 25)),
     preInforme(P.listoR2, 2, 2),
   ];
 
@@ -266,7 +298,7 @@ async function sembrar() {
       coincide_ia: true,
     });
   };
-  for (const n of [P.menores, P.atorado, P.listoR2, P.conObs, P.aprobado]) {
+  for (const n of [P.menores, P.atorado, P.listoR2, P.conObs, P.aprobado, P.verif, P.heredado].filter((x) => escenarios().includes(x))) {
     comite.forEach((m, i) =>
       votar(n, 1, m, n === P.aprobado ? "aprobar" : "aprobar_con_observaciones", `Comentario ficticio de ronda 1 (${i + 1}).`, 20),
     );
@@ -278,7 +310,7 @@ async function sembrar() {
   // Actas de la ronda 1.
   const actaPdf = await pdfConTexto(["Acta ficticia de la ronda 1"]);
   let nActa = 9000;
-  const acta = (protocolo, resolucion, observaciones, consecutivo) => {
+  const acta = (protocolo, resolucion, observaciones, consecutivo, vigencia = 12) => {
     const ruta = `${uid(protocolo)}/acta-r1-${consecutivo}.pdf`;
     objetos.set(`actas/${ruta}`, { bytes: actaPdf, tipo: "application/pdf" });
     const fila = {
@@ -288,7 +320,7 @@ async function sembrar() {
       numero_oficio: `CEICS-CUTLAJO/${anio}/${String(consecutivo).padStart(3, "0")}`,
       fecha_emision: dias(18).slice(0, 10),
       resolucion,
-      vigencia_meses: 12,
+      vigencia_meses: vigencia,
       fecha_vencimiento: `${anio + 1}-11-20`,
       observaciones: observaciones.map((o, i) => `${i + 1}. ${o}`).join("\n") || null,
       pdf_storage_path: ruta,
@@ -307,11 +339,60 @@ async function sembrar() {
     "Precisar el resguardo de la base de datos al concluir el proyecto.",
   ];
   fixture.actas = [
-    acta(P.menores, "aprobado_con_observaciones", tresObs.slice(0, 2), 1),
+    // 24 meses (no los 12 de omisión): el dictamen de la ronda siguiente debe proponerlos.
+    acta(P.menores, "aprobado_con_observaciones", tresObs.slice(0, 2), 1, 24),
     acta(P.atorado, "condicionado", tresObs, 2),
     acta(P.listoR2, "condicionado", tresObs, 3),
     acta(P.conObs, "condicionado", tresObs, 4),
     acta(P.aprobado, "aprobado", [], 5),
+    ...(sin028 ? [] : [acta(P.verif, "aprobado_con_observaciones", tresObs.slice(0, 2), 6)]),
+    acta(P.heredado, "aprobado_con_observaciones", tresObs.slice(0, 2), 7),
+  ];
+
+  // Migración 028: respuestas del investigador y verificación por observación.
+  if (sin028) {
+    delete fixture.protocolo_respuestas_observaciones;
+    delete fixture.evaluaciones_observaciones;
+    return;
+  }
+  const ahora = dias(1);
+  fixture.protocolo_respuestas_observaciones = tresObs.slice(0, 2).map((o, i) => ({
+    id: uid(7000 + i),
+    protocolo_id: uid(P.verif),
+    ronda: 2,
+    numero: i + 1,
+    observacion: o,
+    respuesta:
+      i === 0
+        ? "Se agregó el cronograma por etapas en la sección 7 del Formato de protocolo (dato ficticio)."
+        : "Se anexó la carta de autorización del sitio en la página 14 (dato ficticio).",
+    created_at: ahora,
+    updated_at: ahora,
+  }));
+  // Un integrante ya verificó: la primera atendida, la segunda no.
+  const idVerif = uid(6900);
+  fixture.evaluaciones.push({
+    id: idVerif,
+    protocolo_id: uid(P.verif),
+    miembro_id: vocal2.id,
+    ronda: 2,
+    voto_global: "aprobar_con_observaciones",
+    comentario_global: null,
+    conflicto_interes: false,
+    motivo_abstencion: null,
+    votado_at: dias(0.5),
+    created_at: dias(0.5),
+  });
+  fixture.evaluaciones_observaciones = [
+    { id: uid(7100), evaluacion_id: idVerif, numero: 1, atendida: true, comentario: null, created_at: dias(0.5) },
+    {
+      id: uid(7101),
+      evaluacion_id: idVerif,
+      numero: 2,
+      atendida: false,
+      comentario: "La carta anexada no trae firma ni sello del sitio (dato ficticio).",
+      created_at: dias(0.5),
+    },
   ];
 }
 
@@ -323,13 +404,39 @@ const UNICOS = {
   evaluaciones: [["protocolo_id", "miembro_id", "ronda"]],
   evaluaciones_bloques: [["evaluacion_id", "bloque"]],
   actas: [["protocolo_id", "ronda"], ["numero_oficio"]],
+  protocolo_respuestas_observaciones: [["protocolo_id", "ronda", "numero"]],
+  evaluaciones_observaciones: [["evaluacion_id", "numero"]],
 };
+/** Restricciones `check` de la migración 028. Devuelve el nombre de la que falla. */
+function violaCheck(tabla, fila) {
+  if (tabla === "protocolo_respuestas_observaciones") {
+    if (!(Number(fila.ronda) >= 2)) return "ronda >= 2";
+    if (!(Number(fila.numero) >= 1)) return "numero >= 1";
+  }
+  if (tabla === "evaluaciones_observaciones") {
+    if (!(Number(fila.numero) >= 1)) return "numero >= 1";
+    if (!(fila.atendida === true || String(fila.comentario ?? "").trim().length >= 10))
+      return "atendida or length(trim(comentario)) >= 10";
+  }
+  if (tabla === "protocolos" && "tipo_ronda" in fila) {
+    if (!["inicial", "reevaluacion", "verificacion_menores"].includes(fila.tipo_ronda))
+      return "protocolos_tipo_ronda_check";
+  }
+  return null;
+}
 const POR_OMISION = {
   evaluaciones: () => ({ votado_at: new Date().toISOString(), conflicto_interes: false, ronda: 1 }),
   pre_informes: () => ({ generado_at: new Date().toISOString() }),
   protocolo_documentos: () => ({ uploaded_at: new Date().toISOString(), ronda: 1, etiqueta: null }),
   actas: () => ({ ronda: 1, enviada_a_investigador_at: null }),
-  protocolos: () => ({ ronda_actual: 1, estado: "borrador", submitted_at: null }),
+  protocolos: () => ({
+    ronda_actual: 1,
+    estado: "borrador",
+    submitted_at: null,
+    ...(sin028 ? {} : { tipo_ronda: "inicial" }),
+  }),
+  protocolo_respuestas_observaciones: () => ({ respuesta: "", updated_at: new Date().toISOString() }),
+  evaluaciones_observaciones: () => ({ comentario: null }),
 };
 const AJENOS = ["select", "order", "limit", "offset", "columns", "on_conflict"];
 
@@ -392,6 +499,10 @@ function respuestaIa(cuerpo) {
     // IA los lea; lo que NO debe recibir es el Formato de protocolo anterior.
     leyoFormatoAnterior: texto.includes("Documento ficticio formato_protocolo"),
     incluyeObservacionesPrevias: /OBSERVACIONES DEL COMIT[ÉE] . RONDA ANTERIOR/i.test(texto),
+    // Migración 028: respuestas del investigador y lo que el comité no dio por atendido.
+    incluyeRespuestasInvestigador: texto.includes("Respuesta del investigador:"),
+    incluyeNoAtendidas: texto.includes("CONSIDERA NO ATENDIDAS"),
+    esBorradorObservaciones: /nota_sintesis/.test(sistema + texto),
     caracteres: texto.length,
   });
   // El borrador de observaciones pide un JSON con `nota_sintesis`; todo lo
@@ -462,8 +573,11 @@ const servidor = http.createServer(async (req, res) => {
     if (url.pathname === "/test/session")
       return enviar(200, session(users.find((u) => u.rol === url.searchParams.get("role")) ?? users[0]));
     if (url.pathname === "/test/reset") {
+      const esquema = url.searchParams.get("esquema");
+      if (esquema === "sin028") sin028 = true;
+      if (esquema === "con028") sin028 = false;
       await sembrar();
-      return enviar(200, { ok: true });
+      return enviar(200, { ok: true, esquema: sin028 ? "sin028" : "con028" });
     }
     if (url.pathname === "/test/estado")
       return enviar(200, fixture[url.searchParams.get("tabla")] ?? null);
@@ -539,8 +653,23 @@ const servidor = http.createServer(async (req, res) => {
     // ---- tablas
     if (url.pathname.startsWith("/rest/v1/")) {
       const tabla = url.pathname.slice("/rest/v1/".length);
+      // Base sin la migración 028: así responde PostgREST de verdad.
+      if (sin028 && TABLAS_028.includes(tabla))
+        return enviar(404, {
+          code: "PGRST205",
+          details: null,
+          hint: null,
+          message: `Could not find the table 'public.${tabla}' in the schema cache`,
+        });
       if (!fixture[tabla]) return noSoportado(`Tabla desconocida: ${tabla}`);
       const select = url.searchParams.get("select") ?? "*";
+      if (sin028 && tabla === "protocolos" && /(^|,)\s*tipo_ronda\b/.test(select))
+        return enviar(400, {
+          code: "42703",
+          details: null,
+          hint: null,
+          message: "column protocolos.tipo_ronda does not exist",
+        });
       const quiereFilas = (req.headers.prefer ?? "").includes("return=representation");
       const quiereObjeto = (req.headers.accept ?? "").includes("vnd.pgrst.object");
       const responderFilas = (estado, filas) => {
@@ -567,14 +696,55 @@ const servidor = http.createServer(async (req, res) => {
 
       const crudo = (await leerCuerpo(req)).toString();
       const cuerpo = crudo ? JSON.parse(crudo) : {};
+      const filasCuerpo = Array.isArray(cuerpo) ? cuerpo : [cuerpo];
+      if (sin028 && tabla === "protocolos" && filasCuerpo.some((f) => f && "tipo_ronda" in f))
+        return enviar(400, {
+          code: "PGRST204",
+          details: null,
+          hint: null,
+          message: "Could not find the 'tipo_ronda' column of 'protocolos' in the schema cache",
+        });
+      const errorCheck = (nombre) =>
+        enviar(400, {
+          code: "23514",
+          details: null,
+          hint: null,
+          message: `new row for relation "${tabla}" violates check constraint (${nombre})`,
+        });
 
       if (req.method === "POST") {
-        const nuevas = (Array.isArray(cuerpo) ? cuerpo : [cuerpo]).map((f) => ({
+        // upsert: `on_conflict=a,b` + `Prefer: resolution=merge-duplicates`.
+        const columnasConflicto = (url.searchParams.get("on_conflict") ?? "")
+          .split(",")
+          .map((c) => c.trim())
+          .filter(Boolean);
+        if ((req.headers.prefer ?? "").includes("resolution=merge-duplicates") && columnasConflicto.length > 0) {
+          const resultado = [];
+          for (const f of filasCuerpo) {
+            const existente = fixture[tabla].find((r) =>
+              columnasConflicto.every((c) => String(r[c]) === String(f[c])),
+            );
+            const candidata = existente
+              ? { ...existente, ...f }
+              : { id: crypto.randomUUID(), created_at: new Date().toISOString(), ...(POR_OMISION[tabla]?.() ?? {}), ...f };
+            const falla = violaCheck(tabla, candidata);
+            if (falla) return errorCheck(falla);
+            if (existente) Object.assign(existente, f);
+            else fixture[tabla].push(candidata);
+            resultado.push(existente ?? candidata);
+          }
+          return quiereFilas ? responderFilas(201, resultado) : enviar(201);
+        }
+        const nuevas = filasCuerpo.map((f) => ({
           id: crypto.randomUUID(),
           created_at: new Date().toISOString(),
           ...(POR_OMISION[tabla]?.() ?? {}),
           ...f,
         }));
+        for (const fila of nuevas) {
+          const falla = violaCheck(tabla, fila);
+          if (falla) return errorCheck(falla);
+        }
         for (const fila of nuevas) {
           const choque = violaUnico(tabla, fila, null);
           if (choque)
@@ -596,6 +766,10 @@ const servidor = http.createServer(async (req, res) => {
           if (choque)
             return enviar(409, { code: "23505", message: "duplicate key value violates unique constraint", details: null, hint: null });
         }
+        for (const fila of filas) {
+          const falla = violaCheck(tabla, { ...fila, ...cuerpo });
+          if (falla) return errorCheck(falla);
+        }
         for (const fila of filas) Object.assign(fila, cuerpo);
         return quiereFilas ? responderFilas(200, filas) : enviar(204);
       }
@@ -606,8 +780,13 @@ const servidor = http.createServer(async (req, res) => {
         fixture[tabla] = fixture[tabla].filter((f) => !ids.has(f.id));
         if (tabla === "protocolos") {
           // on delete cascade
-          for (const hija of ["protocolo_documentos", "protocolo_eventos", "protocolo_co_investigadores", "pre_informes", "evaluaciones", "actas", "extracciones_ia"])
-            fixture[hija] = fixture[hija].filter((f) => !ids.has(f.protocolo_id));
+          for (const hija of ["protocolo_documentos", "protocolo_eventos", "protocolo_co_investigadores", "pre_informes", "evaluaciones", "actas", "extracciones_ia", "protocolo_respuestas_observaciones"])
+            if (fixture[hija]) fixture[hija] = fixture[hija].filter((f) => !ids.has(f.protocolo_id));
+        }
+        if (tabla === "evaluaciones") {
+          // on delete cascade
+          for (const hija of ["evaluaciones_bloques", "evaluaciones_observaciones"])
+            if (fixture[hija]) fixture[hija] = fixture[hija].filter((f) => !ids.has(f.evaluacion_id));
         }
         return quiereFilas ? responderFilas(200, filas) : enviar(204);
       }

@@ -19,9 +19,23 @@ export const bloqueVotoInputSchema = z
     },
   );
 
+/**
+ * Verificación de UNA observación del acta anterior (rondas 2 en adelante):
+ * ¿quedó atendida? Si no, el comentario explica qué falta.
+ */
+export const marcaVerificacionSchema = z.object({
+  numero: z.number().int().min(1).max(200),
+  atendida: z.boolean(),
+  comentario: z.string().max(2000).optional().nullable(),
+});
+export type MarcaVerificacionInput = z.infer<typeof marcaVerificacionSchema>;
+
 export const evaluacionInputSchema = z.object({
   protocoloId: z.string().uuid(),
   comentarioGlobal: z.string().max(2000).optional().nullable(),
+  // Solo en re-evaluación (ronda > 1): verificación por observación que
+  // acompaña a los 11 bloques.
+  verificacion: z.array(marcaVerificacionSchema).max(200).optional(),
   bloques: z.array(bloqueVotoInputSchema).length(11, {
     message: "Debes emitir veredicto sobre los 11 bloques temáticos.",
   }),
@@ -35,6 +49,21 @@ export const evaluacionInputSchema = z.object({
 
 export type EvaluacionInput = z.infer<typeof evaluacionInputSchema>;
 export type BloqueVotoInput = z.infer<typeof bloqueVotoInputSchema>;
+
+/**
+ * Voto ligero de la verificación de observaciones menores: el miembro marca
+ * cada observación y da su conformidad. No lleva los 11 bloques.
+ */
+export const verificacionInputSchema = z.object({
+  protocoloId: z.string().uuid(),
+  voto: z.enum(["aprobar", "aprobar_con_observaciones"]),
+  comentarioGlobal: z.string().max(2000).optional().nullable(),
+  marcas: z
+    .array(marcaVerificacionSchema)
+    .min(1, "Indica si se atendió cada observación.")
+    .max(200),
+});
+export type VerificacionInput = z.infer<typeof verificacionInputSchema>;
 
 export const abstencionCoiInputSchema = z.object({
   protocoloId: z.string().uuid(),

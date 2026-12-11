@@ -52,6 +52,8 @@ export default async function TransparenciaPage() {
                 votos={p.votos}
                 className="mt-4 border-t border-ink-150 pt-4"
                 titulo="Votación"
+                rotulo={p.rotuloRonda}
+                verificacionLigera={p.verificacionLigera}
               />
             </section>
           ))}

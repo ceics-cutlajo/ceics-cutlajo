@@ -12,7 +12,6 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { obtenerUsuarioActual } from "@/lib/auth/usuario-actual";
 import { extraerTextoDeBuffer } from "./extraccion";
 import {
   datosBasicosSchema,
@@ -27,70 +26,30 @@ import {
   type TipoDocumento,
 } from "./schemas";
 import { formatearErrorZodClinico } from "./errores";
+import { obtenerUsuarioId, verificarPropiedadEditable } from "./autorizacion";
 import { notificarPresidente } from "@/lib/email/notificar-presidente";
 import { obtenerPresidente } from "@/lib/evaluaciones/queries";
 import {
   construirActualizacionNuevaRonda,
   derivarTipoRonda,
+  mensajeRespuestasFaltantes,
   parsearObservacionesActa,
   puedeEliminarDocumento,
   rondaEnPreparacion,
+  validarRespuestasInvestigador,
+  type ObservacionActa,
+  type TipoRonda,
 } from "@/lib/reevaluacion/reglas";
+import {
+  estadoEsquemaVerificacion,
+  listarRespuestasObservaciones,
+} from "@/lib/reevaluacion/queries";
 
 export type ActionResult<T = void> =
   | { ok: true; data?: T }
   | { ok: false; error: string };
 
 const BUCKET = "protocolos";
-const ESTADOS_EDITABLES = [
-  "borrador",
-  "observaciones",
-  // El IP también puede actualizar documentos mientras atiende observaciones
-  // menores, antes de enviar sus correcciones para ratificación.
-  "aprobado_con_observaciones",
-] as const;
-
-async function obtenerUsuarioId(): Promise<string | null> {
-  const usuario = await obtenerUsuarioActual();
-  const admin = createAdminClient();
-  const { data } = await admin
-    .from("usuarios")
-    .select("id")
-    .eq("email", usuario.email)
-    .single();
-  return data?.id ?? null;
-}
-
-async function verificarPropiedadEditable(
-  protocoloId: string,
-): Promise<
-  | { ok: true; usuarioId: string; estado: string; rondaActual: number }
-  | { ok: false; error: string }
-> {
-  const usuarioId = await obtenerUsuarioId();
-  if (!usuarioId) return { ok: false, error: "No se encontró tu perfil de usuario." };
-
-  const admin = createAdminClient();
-  const { data: prot } = await admin
-    .from("protocolos")
-    .select("investigador_principal_id, estado, ronda_actual")
-    .eq("id", protocoloId)
-    .single();
-  if (!prot) return { ok: false, error: "Protocolo no encontrado." };
-  if (prot.investigador_principal_id !== usuarioId)
-    return { ok: false, error: "No tienes permiso para modificar este protocolo." };
-  if (!ESTADOS_EDITABLES.includes(prot.estado))
-    return {
-      ok: false,
-      error: "Solo puedes editar protocolos en estado borrador o con observaciones.",
-    };
-  return {
-    ok: true,
-    usuarioId,
-    estado: prot.estado,
-    rondaActual: (prot.ronda_actual as number | null) ?? 1,
-  };
-}
 
 type AdminClient = ReturnType<typeof createAdminClient>;
 
@@ -537,16 +496,176 @@ export async function eliminarDocumentoAction(
 // Enviar correcciones menores (carril ligero, sin nueva votación)
 // ============================================================
 
+/** Falla transitoria al comprobar si la verificación por observación está activa. */
+const ERROR_COMPROBACION_ENVIO =
+  "No se pudo comprobar tus respuestas a las observaciones. Inténtalo de nuevo en unos segundos.";
+
 /**
- * El IP, tras un dictamen "APROBADO CON OBSERVACIONES MENORES", atiende las
- * observaciones (puede actualizar documentos via el editor) y envía sus
- * correcciones para ratificación. Incrementa ronda_actual y pasa el protocolo a
- * 'correcciones_menores'; notifica a Presidencia. NO reabre la votación del
- * comité — la Presidencia ratifica y emite el acta final.
+ * Si al investigador le falta responder alguna observación del acta, devuelve
+ * el mensaje que debe ver; si están completas, null.
+ */
+async function respuestasFaltantes(
+  admin: AdminClient,
+  protocoloId: string,
+  rondaDestino: number,
+  observaciones: ObservacionActa[],
+): Promise<string | null> {
+  if (observaciones.length === 0) return null;
+  const respuestas = await listarRespuestasObservaciones(protocoloId, rondaDestino, admin);
+  const validacion = validarRespuestasInvestigador(observaciones, respuestas);
+  return validacion.ok ? null : mensajeRespuestasFaltantes(validacion.faltantes);
+}
+
+/**
+ * Avisa a TODO el comité de un envío: protocolo nuevo, versión corregida para
+ * re-evaluación o correcciones menores por verificar. No se excluye a ningún
+ * miembro. Nunca lanza: el envío no se revierte porque falle un correo, pero
+ * cada fallo queda en la bitácora.
+ */
+async function avisarComiteDeEnvio(
+  admin: AdminClient,
+  protocoloId: string,
+  p: {
+    ronda: number;
+    tipoRonda: TipoRonda;
+    observacionesPrevias: string[];
+    oficioPrevio: string | null;
+    /** Nombre de la acción que avisa (para los registros del servidor). */
+    origen: string;
+  },
+): Promise<void> {
+  try {
+    const { data: ipFull } = await admin
+      .from("protocolos")
+      .select(
+        "clave, titulo, area_conocimiento_id, tipo_investigacion_id, clasificacion_riesgo, usuarios:investigador_principal_id (nombre, apellido_paterno, apellido_materno)",
+      )
+      .eq("id", protocoloId)
+      .single();
+    type ProtJoin = {
+      clave: string | null;
+      titulo: string;
+      area_conocimiento_id: number | null;
+      tipo_investigacion_id: string | null;
+      clasificacion_riesgo: string | null;
+      usuarios:
+        | {
+            nombre: string;
+            apellido_paterno: string;
+            apellido_materno: string | null;
+          }
+        | null;
+    };
+    const prot = ipFull as ProtJoin | null;
+    if (!prot) return;
+
+    const u = prot.usuarios;
+    const ipNombre = u
+      ? `${u.nombre} ${u.apellido_paterno}${u.apellido_materno ? " " + u.apellido_materno : ""}`.trim()
+      : "(no especificado)";
+
+    const { data: coInvRows } = await admin
+      .from("protocolo_co_investigadores")
+      .select("nombre, apellido_paterno, apellido_materno, orden")
+      .eq("protocolo_id", protocoloId)
+      .order("orden", { ascending: true });
+    const coInvestigadores = (coInvRows ?? []).map((c) =>
+      `${c.nombre} ${c.apellido_paterno}${c.apellido_materno ? " " + c.apellido_materno : ""}`.trim(),
+    );
+
+    const area =
+      prot.area_conocimiento_id != null
+        ? ETIQUETAS_AREA[prot.area_conocimiento_id]
+        : undefined;
+    const tipoInvestigacion =
+      prot.tipo_investigacion_id != null
+        ? ETIQUETAS_TIPO_INV[
+            prot.tipo_investigacion_id as keyof typeof ETIQUETAS_TIPO_INV
+          ]
+        : undefined;
+    const riesgo =
+      prot.clasificacion_riesgo != null
+        ? ETIQUETAS_RIESGO[
+            prot.clasificacion_riesgo as keyof typeof ETIQUETAS_RIESGO
+          ]
+        : undefined;
+
+    const { listarMiembrosElegiblesComite } = await import(
+      "@/lib/evaluaciones/queries"
+    );
+    const { notificarComiteSometimiento } = await import(
+      "@/lib/email/notificar-comite-sometimiento"
+    );
+    const { enviarConReintento, pausa, PAUSA_ENTRE_CORREOS_MS } = await import(
+      "@/lib/email/throttle"
+    );
+    const miembros = await listarMiembrosElegiblesComite();
+
+    // En fila con pausa y reintento: Resend limita a 2 envíos/s; en ráfaga
+    // (Promise.all) la mayoría rebotaba con 429 y esos avisos al comité se
+    // perdían en silencio.
+    const fallidos: { email: string; error: string }[] = [];
+    for (const [idx, m] of miembros.entries()) {
+      if (idx > 0) await pausa(PAUSA_ENTRE_CORREOS_MS);
+      const r = await enviarConReintento(() =>
+        notificarComiteSometimiento({
+          protocoloId,
+          claveProtocolo: prot.clave,
+          tituloProtocolo: prot.titulo,
+          ipNombre,
+          coInvestigadores,
+          area,
+          tipoInvestigacion,
+          riesgo,
+          destinatarioEmail: m.email,
+          destinatarioNombre: `${m.nombre} ${m.apellidoPaterno}`.trim(),
+          ronda: p.ronda,
+          tipoRonda: p.tipoRonda,
+          observacionesPrevias: p.observacionesPrevias,
+          oficioPrevio: p.oficioPrevio,
+        }),
+      );
+      if (!r.ok) {
+        console.error(`[${p.origen}] notificarComiteSometimiento error:`, r.error);
+        fallidos.push({ email: m.email, error: r.error });
+      }
+    }
+    // Los fallos quedan en la bitácora (descripción sin correos: el historial
+    // es visible para el investigador; el detalle va en `datos`).
+    if (fallidos.length > 0) {
+      const cual =
+        p.tipoRonda === "verificacion_menores"
+          ? "de verificación de observaciones"
+          : p.tipoRonda === "reevaluacion"
+            ? "de re-evaluación"
+            : "de nuevo protocolo";
+      await registrarNotificacionFallida(
+        admin,
+        protocoloId,
+        `No se pudo enviar el aviso ${cual} por correo a ${fallidos.length} miembro(s) del comité.`,
+        { destino: "comite", fallidos, ronda: p.ronda },
+      );
+    }
+  } catch (e) {
+    console.error(`[${p.origen}] excepción notificando al comité:`, e);
+  }
+}
+
+/**
+ * El IP, tras un dictamen "APROBADO CON OBSERVACIONES MENORES", responde cada
+ * observación (puede actualizar documentos en el editor) y envía sus
+ * correcciones. Se abre una ronda nueva:
+ *
+ *  - Con la migración 028: VERIFICACIÓN LIGERA del comité. El protocolo pasa a
+ *    'en_revision_comite' con `tipo_ronda = 'verificacion_menores'`; se avisa a
+ *    todos los miembros, que marcan observación por observación si quedó
+ *    atendida, y Presidencia emite el acta de la ronda.
+ *  - Sin la migración 028 (o si el acta no enlistó observaciones): carril
+ *    anterior, 'correcciones_menores', que ratifica Presidencia sin votación.
  */
 export async function enviarCorreccionesMenoresAction(
   protocoloId: string,
-): Promise<ActionResult> {
+): Promise<ActionResult<{ modalidad: "verificacion_comite" | "ratificacion_presidencia" }>> {
   const check = await verificarPropiedadEditable(protocoloId);
   if (!check.ok) return check;
   if (check.estado !== "aprobado_con_observaciones") {
@@ -558,14 +677,28 @@ export async function enviarCorreccionesMenoresAction(
   }
 
   const admin = createAdminClient();
+  const actaPrevia = await obtenerActaVigente(admin, protocoloId);
+  const observaciones = parsearObservacionesActa(actaPrevia?.observaciones);
+  const esquema = await estadoEsquemaVerificacion(admin);
+  if (esquema === "error") return { ok: false, error: ERROR_COMPROBACION_ENVIO };
+  const conVerificacion = esquema === "disponible" && observaciones.length > 0;
+  const nuevaRonda = check.rondaActual + 1;
+
+  if (conVerificacion) {
+    const falta = await respuestasFaltantes(admin, protocoloId, nuevaRonda, observaciones);
+    if (falta) return { ok: false, error: falta };
+  }
+
   // Abrir ronda: mismos reinicios que cualquier otra ronda nueva (fecha del
   // envío vigente, aviso a Presidencia y recomendación de la ronda anterior).
-  const cambios = construirActualizacionNuevaRonda({
+  const base = construirActualizacionNuevaRonda({
     rondaPrevia: check.rondaActual,
     ahoraIso: new Date().toISOString(),
-    estadoDestino: "correcciones_menores",
+    estadoDestino: conVerificacion ? "en_revision_comite" : "correcciones_menores",
   });
-  const nuevaRonda = cambios.ronda_actual;
+  const cambios = conVerificacion
+    ? { ...base, tipo_ronda: "verificacion_menores" }
+    : base;
 
   const { data: actualizado, error } = await admin
     .from("protocolos")
@@ -585,9 +718,14 @@ export async function enviarCorreccionesMenoresAction(
   await admin.from("protocolo_eventos").insert({
     protocolo_id: protocoloId,
     tipo: "correcciones_menores_enviadas",
-    descripcion: `Correcciones de observaciones menores enviadas para ratificación de Presidencia (ronda ${nuevaRonda}).`,
+    descripcion: conVerificacion
+      ? `Correcciones de observaciones menores enviadas para verificación del comité (ronda ${nuevaRonda}).`
+      : `Correcciones de observaciones menores enviadas para ratificación de Presidencia (ronda ${nuevaRonda}).`,
     actor_id: check.usuarioId,
-    datos: { ronda: nuevaRonda },
+    datos: {
+      ronda: nuevaRonda,
+      modalidad: conVerificacion ? "verificacion_comite" : "ratificacion_presidencia",
+    },
   });
 
   // Avisos (fail-soft: el envío no se revierte si un correo falla, pero el
@@ -597,66 +735,77 @@ export async function enviarCorreccionesMenoresAction(
       "@/lib/email/throttle"
     );
     const ip = await obtenerNombreYCorreo(admin, check.usuarioId);
-    const presidente = await obtenerPresidente();
 
-    // Quién ratifica: Presidencia; si el Presidente es el propio investigador
-    // (conflicto de interés), firma la Secretaría por delegación y es a ella
-    // a quien hay que avisar.
-    let destino: { email: string; saludo?: string; rol: string } | null =
-      presidente?.email
-        ? { email: presidente.email, rol: "presidente" }
-        : null;
-    if (presidente && presidente.id === check.usuarioId) {
-      const { data: sec } = await admin
-        .from("usuario_roles")
-        .select("usuarios:usuario_id(email)")
-        .eq("rol", "comite_secretario")
-        .limit(1)
-        .maybeSingle();
-      const emailSec = (sec?.usuarios as unknown as { email: string } | null)?.email;
-      if (emailSec) {
-        destino = {
-          email: emailSec,
-          saludo: "Estimado/a Secretario(a) del CEICS",
-          rol: "secretaria_delegacion",
-        };
+    if (conVerificacion) {
+      await avisarComiteDeEnvio(admin, protocoloId, {
+        ronda: nuevaRonda,
+        tipoRonda: "verificacion_menores",
+        observacionesPrevias: observaciones.map((o) => o.texto),
+        oficioPrevio: actaPrevia?.numero_oficio ?? null,
+        origen: "enviarCorreccionesMenoresAction",
+      });
+    } else {
+      const presidente = await obtenerPresidente();
+
+      // Quién ratifica: Presidencia; si el Presidente es el propio investigador
+      // (conflicto de interés), firma la Secretaría por delegación y es a ella
+      // a quien hay que avisar.
+      let destino: { email: string; saludo?: string; rol: string } | null =
+        presidente?.email
+          ? { email: presidente.email, rol: "presidente" }
+          : null;
+      if (presidente && presidente.id === check.usuarioId) {
+        const { data: sec } = await admin
+          .from("usuario_roles")
+          .select("usuarios:usuario_id(email)")
+          .eq("rol", "comite_secretario")
+          .limit(1)
+          .maybeSingle();
+        const emailSec = (sec?.usuarios as unknown as { email: string } | null)?.email;
+        if (emailSec) {
+          destino = {
+            email: emailSec,
+            saludo: "Estimado/a Secretario(a) del CEICS",
+            rol: "secretaria_delegacion",
+          };
+        }
       }
-    }
 
-    if (destino) {
-      const emailDestino = destino.email;
-      const saludo = destino.saludo;
-      const r = await enviarConReintento(() =>
-        notificarPresidente({
-          protocoloId,
-          claveProtocolo: actualizado.clave ?? "(sin clave)",
-          tituloProtocolo: actualizado.titulo,
-          ipNombre: ip.nombre,
-          resumenVoto:
-            "El investigador atendió las observaciones menores y envió sus correcciones.",
-          ganador: "Ratificar correcciones menores (sin nueva votación del comité)",
-          emailPresidente: emailDestino,
-          ronda: nuevaRonda,
-          variante: "correcciones_menores",
-          saludo,
-        }),
-      );
-      if (!r.ok) {
-        console.error("[enviarCorreccionesMenoresAction] aviso de ratificación:", r.error);
+      if (destino) {
+        const emailDestino = destino.email;
+        const saludo = destino.saludo;
+        const r = await enviarConReintento(() =>
+          notificarPresidente({
+            protocoloId,
+            claveProtocolo: actualizado.clave ?? "(sin clave)",
+            tituloProtocolo: actualizado.titulo,
+            ipNombre: ip.nombre,
+            resumenVoto:
+              "El investigador atendió las observaciones menores y envió sus correcciones.",
+            ganador: "Ratificar correcciones menores (sin nueva votación del comité)",
+            emailPresidente: emailDestino,
+            ronda: nuevaRonda,
+            variante: "correcciones_menores",
+            saludo,
+          }),
+        );
+        if (!r.ok) {
+          console.error("[enviarCorreccionesMenoresAction] aviso de ratificación:", r.error);
+          await registrarNotificacionFallida(
+            admin,
+            protocoloId,
+            "No se pudo enviar por correo el aviso de que hay correcciones listas para ratificar.",
+            { destino: destino.rol, error: r.error, ronda: nuevaRonda },
+          );
+        }
+      } else {
         await registrarNotificacionFallida(
           admin,
           protocoloId,
-          "No se pudo enviar por correo el aviso de que hay correcciones listas para ratificar.",
-          { destino: destino.rol, error: r.error, ronda: nuevaRonda },
+          "No hay un destinatario configurado para avisar de las correcciones listas para ratificar.",
+          { destino: "presidente", ronda: nuevaRonda },
         );
       }
-    } else {
-      await registrarNotificacionFallida(
-        admin,
-        protocoloId,
-        "No hay un destinatario configurado para avisar de las correcciones listas para ratificar.",
-        { destino: "presidente", ronda: nuevaRonda },
-      );
     }
 
     // Acuse al investigador.
@@ -671,7 +820,7 @@ export async function enviarCorreccionesMenoresAction(
           tituloProtocolo: actualizado.titulo,
           ipNombre: ip.nombre,
           ipEmail: emailIp,
-          variante: "ratificacion_presidencia",
+          variante: conVerificacion ? "verificacion_menores" : "ratificacion_presidencia",
           ronda: nuevaRonda,
         }),
       );
@@ -695,7 +844,12 @@ export async function enviarCorreccionesMenoresAction(
   revalidatePath("/presidencia");
   revalidatePath("/comite/bandeja");
   revalidatePath("/dashboard");
-  return { ok: true };
+  return {
+    ok: true,
+    data: {
+      modalidad: conVerificacion ? "verificacion_comite" : "ratificacion_presidencia",
+    },
+  };
 }
 
 // ============================================================
@@ -785,14 +939,35 @@ export async function enviarProtocoloAction(
   // Al abrir una ronda nueva se reinician el aviso a Presidencia y la
   // recomendación del comité, que pertenecen a la ronda anterior (sin esto,
   // Presidencia no recibía el aviso de cierre de la ronda 2).
-  const cambios = esReenvio
+  const base = esReenvio
     ? construirActualizacionNuevaRonda({
         rondaPrevia,
         ahoraIso,
         estadoDestino: "en_evaluacion_ia",
       })
     : { estado: "en_evaluacion_ia", submitted_at: ahoraIso, ronda_actual: rondaPrevia };
-  const nuevaRonda = cambios.ronda_actual;
+  const nuevaRonda = base.ronda_actual;
+
+  // Contexto de la ronda que se abre (para que los correos digan la verdad:
+  // protocolo nuevo vs. versión corregida, y qué observaciones se atendieron).
+  const actaPrevia = esReenvio ? await obtenerActaVigente(admin, protocoloId) : null;
+  const tipoRonda = derivarTipoRonda(nuevaRonda, actaPrevia?.resolucion);
+  const observacionesActa = parsearObservacionesActa(actaPrevia?.observaciones);
+
+  // Al reenviar, cada observación del acta debe llevar la respuesta del
+  // investigador (qué cambió y dónde). Requiere la migración 028; sin ella el
+  // reenvío funciona como antes.
+  let conEsquema028 = false;
+  if (esReenvio) {
+    const esquema = await estadoEsquemaVerificacion(admin);
+    if (esquema === "error") return { ok: false, error: ERROR_COMPROBACION_ENVIO };
+    conEsquema028 = esquema === "disponible";
+    if (conEsquema028) {
+      const falta = await respuestasFaltantes(admin, protocoloId, nuevaRonda, observacionesActa);
+      if (falta) return { ok: false, error: falta };
+    }
+  }
+  const cambios = conEsquema028 ? { ...base, tipo_ronda: tipoRonda } : base;
 
   // Candado: el cambio solo aplica si el protocolo sigue en el estado que
   // acabamos de leer. Un doble clic (o dos pestañas) ya no abre dos rondas ni
@@ -814,13 +989,7 @@ export async function enviarProtocoloAction(
     };
   }
 
-  // Contexto de la ronda que se abre (para que los correos digan la verdad:
-  // protocolo nuevo vs. versión corregida, y qué observaciones se atendieron).
-  const actaPrevia = esReenvio ? await obtenerActaVigente(admin, protocoloId) : null;
-  const tipoRonda = derivarTipoRonda(nuevaRonda, actaPrevia?.resolucion);
-  const observacionesPrevias = parsearObservacionesActa(
-    actaPrevia?.observaciones,
-  ).map((o) => o.texto);
+  const observacionesPrevias = observacionesActa.map((o) => o.texto);
 
   await admin.from("protocolo_eventos").insert({
     protocolo_id: protocoloId,
@@ -883,119 +1052,15 @@ export async function enviarProtocoloAction(
     console.error("[enviarProtocoloAction] excepción notificando sometimiento:", e);
   }
 
-  // Aviso a TODO el comité de que llegó un nuevo protocolo (fail-soft: si Resend
-  // falla no revertimos el sometimiento). Se dispara en cada envío, también en
-  // re-evaluación. No se excluye a ningún miembro.
-  try {
-    const { data: ipFull } = await admin
-      .from("protocolos")
-      .select(
-        "clave, titulo, area_conocimiento_id, tipo_investigacion_id, clasificacion_riesgo, usuarios:investigador_principal_id (nombre, apellido_paterno, apellido_materno)",
-      )
-      .eq("id", protocoloId)
-      .single();
-    type ProtJoin = {
-      clave: string | null;
-      titulo: string;
-      area_conocimiento_id: number | null;
-      tipo_investigacion_id: string | null;
-      clasificacion_riesgo: string | null;
-      usuarios:
-        | {
-            nombre: string;
-            apellido_paterno: string;
-            apellido_materno: string | null;
-          }
-        | null;
-    };
-    const p = ipFull as ProtJoin | null;
-    if (p) {
-      const u = p.usuarios;
-      const ipNombre = u
-        ? `${u.nombre} ${u.apellido_paterno}${u.apellido_materno ? " " + u.apellido_materno : ""}`.trim()
-        : "(no especificado)";
-
-      const { data: coInvRows } = await admin
-        .from("protocolo_co_investigadores")
-        .select("nombre, apellido_paterno, apellido_materno, orden")
-        .eq("protocolo_id", protocoloId)
-        .order("orden", { ascending: true });
-      const coInvestigadores = (coInvRows ?? []).map((c) =>
-        `${c.nombre} ${c.apellido_paterno}${c.apellido_materno ? " " + c.apellido_materno : ""}`.trim(),
-      );
-
-      const area =
-        p.area_conocimiento_id != null
-          ? ETIQUETAS_AREA[p.area_conocimiento_id]
-          : undefined;
-      const tipoInvestigacion =
-        p.tipo_investigacion_id != null
-          ? ETIQUETAS_TIPO_INV[
-              p.tipo_investigacion_id as keyof typeof ETIQUETAS_TIPO_INV
-            ]
-          : undefined;
-      const riesgo =
-        p.clasificacion_riesgo != null
-          ? ETIQUETAS_RIESGO[
-              p.clasificacion_riesgo as keyof typeof ETIQUETAS_RIESGO
-            ]
-          : undefined;
-
-      const { listarMiembrosElegiblesComite } = await import(
-        "@/lib/evaluaciones/queries"
-      );
-      const { notificarComiteSometimiento } = await import(
-        "@/lib/email/notificar-comite-sometimiento"
-      );
-      const { enviarConReintento, pausa, PAUSA_ENTRE_CORREOS_MS } = await import(
-        "@/lib/email/throttle"
-      );
-      const miembros = await listarMiembrosElegiblesComite();
-
-      // En fila con pausa y reintento: Resend limita a 2 envíos/s; en ráfaga
-      // (Promise.all) la mayoría rebotaba con 429 y esos avisos al comité se
-      // perdían en silencio.
-      const fallidos: { email: string; error: string }[] = [];
-      for (const [idx, m] of miembros.entries()) {
-        if (idx > 0) await pausa(PAUSA_ENTRE_CORREOS_MS);
-        const r = await enviarConReintento(() =>
-          notificarComiteSometimiento({
-            protocoloId,
-            claveProtocolo: p.clave,
-            tituloProtocolo: p.titulo,
-            ipNombre,
-            coInvestigadores,
-            area,
-            tipoInvestigacion,
-            riesgo,
-            destinatarioEmail: m.email,
-            destinatarioNombre: `${m.nombre} ${m.apellidoPaterno}`.trim(),
-            ronda: nuevaRonda,
-            tipoRonda,
-            observacionesPrevias,
-            oficioPrevio: actaPrevia?.numero_oficio ?? null,
-          }),
-        );
-        if (!r.ok) {
-          console.error("[enviarProtocoloAction] notificarComiteSometimiento error:", r.error);
-          fallidos.push({ email: m.email, error: r.error });
-        }
-      }
-      // Los fallos quedan en la bitácora (descripción sin correos: el
-      // historial es visible para el investigador; el detalle va en `datos`).
-      if (fallidos.length > 0) {
-        const { error: errEvt } = await admin.from("protocolo_eventos").insert({
-          protocolo_id: protocoloId,
-          tipo: "notificacion_fallida",
-          descripcion: `No se pudo enviar el aviso ${esReenvio ? "de re-evaluación" : "de nuevo protocolo"} por correo a ${fallidos.length} miembro(s) del comité.`,
-          datos: { destino: "comite", fallidos, ronda: nuevaRonda },
-        });
-        if (errEvt) console.error("[bitácora] notificacion_fallida comité:", errEvt.message);
-      }
-    }
-  } catch (e) {
-    console.error("[enviarProtocoloAction] excepción notificando al comité:", e);
-  }
+  // Aviso a TODO el comité (fail-soft). Se dispara en cada envío, también en
+  // re-evaluación.
+  await avisarComiteDeEnvio(admin, protocoloId, {
+    ronda: nuevaRonda,
+    tipoRonda,
+    observacionesPrevias,
+    oficioPrevio: actaPrevia?.numero_oficio ?? null,
+    origen: "enviarProtocoloAction",
+  });
 
   revalidatePath(`/protocolo/${protocoloId}`);
   revalidatePath(`/comite/protocolo/${protocoloId}`);

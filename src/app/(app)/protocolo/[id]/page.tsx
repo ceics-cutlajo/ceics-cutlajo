@@ -18,9 +18,14 @@ import { CardActa } from "@/components/actas/card-acta";
 import { resumenVotacionProtocolo } from "@/lib/evaluaciones/transparencia";
 import { PanelVotacionComite } from "@/components/evaluaciones/panel-votacion-comite";
 import { BotonEnviarCorrecciones } from "@/components/protocolos/boton-enviar-correcciones";
+import { PanelCorreccionesMenores } from "@/components/protocolos/panel-correcciones-menores";
+import { FormularioRespuestasObservaciones } from "@/components/protocolos/formulario-respuestas-observaciones";
+import { obtenerContextoRonda } from "@/lib/reevaluacion/queries";
 import { Aviso } from "@/components/ui/aviso";
 import {
   esNuevoEnRonda,
+  estaEnCorreccion,
+  etiquetaRonda,
   parsearObservacionesActa,
   rondaEnPreparacion,
   type ObservacionActa,
@@ -54,7 +59,11 @@ export default async function VerProtocoloPage({
 
   // Datos auxiliares para el timeline (en paralelo con las URLs firmadas)
   const admin = createAdminClient();
-  const [versionMaxPreInforme, ipUsuario, acta] = await Promise.all([
+  // Ronda a la que pertenece lo que el investigador sube ahora (para marcar
+  // "versión corregida" en la lista de documentos) y contexto de esa ronda:
+  // observaciones del acta que la originó y respuestas del investigador.
+  const rondaVersionNueva = rondaEnPreparacion(protocolo.estado, rondaActual);
+  const [versionMaxPreInforme, ipUsuario, acta, contextoRonda] = await Promise.all([
     obtenerVersionMaxPreInforme(id),
     admin
       .from("usuarios")
@@ -62,7 +71,26 @@ export default async function VerProtocoloPage({
       .eq("id", protocolo.investigador_principal_id)
       .single(),
     obtenerActaPorProtocolo(id),
+    rondaVersionNueva > 1 ? obtenerContextoRonda(id, rondaVersionNueva) : null,
   ]);
+  const enCorreccion = estaEnCorreccion(protocolo.estado);
+  // Con la migración 028 el investigador responde cada observación antes de
+  // enviar; sin ella (o si el acta no enlistó observaciones) sigue el flujo
+  // anterior.
+  const puedeResponder =
+    esPropietario &&
+    enCorreccion &&
+    !!contextoRonda?.disponible &&
+    contextoRonda.observaciones.length > 0;
+  const respuestasGuardadas = (contextoRonda?.respuestas ?? []).filter(
+    (r) => r.respuesta.trim().length > 0,
+  );
+  // Ronda en curso que es verificación ligera del comité (observaciones menores).
+  const enVerificacionComite =
+    !enCorreccion &&
+    rondaActual > 1 &&
+    contextoRonda?.tipoRonda === "verificacion_menores" &&
+    ["en_revision_comite", "listo_dictamen"].includes(protocolo.estado);
   // La firma de cada documento se genera al dar clic (ruta /api/documentos/[id]),
   // no aquí, para que el enlace no caduque mientras se ve el expediente.
   const docsConUrl = documentos.map((d) => ({
@@ -79,6 +107,7 @@ export default async function VerProtocoloPage({
     submitted_at: protocolo.submitted_at,
     versionMaxPreInforme,
     rondaActual,
+    tipoRonda: enCorreccion ? null : (contextoRonda?.tipoRonda ?? null),
   });
 
   const puedeEditar =
@@ -95,15 +124,15 @@ export default async function VerProtocoloPage({
   // El acta visible es de una ronda ya cerrada cuando hay una ronda nueva en
   // curso (el investigador reenvió y el comité aún no dictamina).
   const actaEsDeRondaPrevia = !!acta && acta.ronda < rondaActual;
-  // Ronda a la que pertenece lo que el investigador sube ahora (para marcar
-  // "versión corregida" en la lista de documentos).
-  const rondaVersionNueva = rondaEnPreparacion(protocolo.estado, rondaActual);
-
   // Votación del comité sobre este protocolo (transparencia).
+  const rondasMostradas = new Map<string, number>();
   const votosComite = await resumenVotacionProtocolo(id, undefined, {
     id, ronda_actual: protocolo.ronda_actual ?? 1, estado: protocolo.estado,
     emailsConflicto: [ipUsuario.data?.email, ...coInvestigadores.map(c => c.email)].filter((v): v is string => !!v),
-  });
+  }, rondasMostradas);
+  // El panel puede heredar los votos de la ronda anterior (ratificación sin
+  // votación): solo se rotula la modalidad si los votos son de la ronda en curso.
+  const panelDeRondaActual = rondaActual > 1 && rondasMostradas.get(id) === rondaActual;
 
   return (
     <div className="space-y-6">
@@ -134,7 +163,7 @@ export default async function VerProtocoloPage({
             tono="exito"
             className="animate-fade-in-up"
             titulo={
-              protocolo.estado === "correcciones_menores"
+              protocolo.estado === "correcciones_menores" || enVerificacionComite
                 ? "Correcciones enviadas al CEICS"
                 : rondaActual > 1
                   ? `Versión corregida enviada al CEICS · ronda ${rondaActual}`
@@ -143,6 +172,8 @@ export default async function VerProtocoloPage({
           >
             {protocolo.estado === "correcciones_menores"
               ? "La Presidencia del CEICS revisará tus correcciones y emitirá el acta final. Te avisaremos por correo."
+              : enVerificacionComite
+                ? "Se avisó por correo a los miembros del comité, que verificarán, observación por observación, que quedaron atendidas. Recibirás un correo cuando se emita el acta."
               : rondaActual > 1
                 ? "Se avisó por correo a los miembros del comité, que evaluarán de nuevo el protocolo. Recibirás un correo cuando se emita el dictamen de esta ronda."
                 : "Se avisó por correo a los miembros del comité. Recibirás un correo cuando se emita el dictamen; puedes seguir el avance desde este expediente."}
@@ -157,21 +188,33 @@ export default async function VerProtocoloPage({
             El comité solicitó modificaciones
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-ink-700">
-            Atiende las siguientes observaciones, actualiza tus documentos y
-            vuelve a enviar el protocolo. Se evaluará en una nueva ronda
-            conservando el historial de la anterior.
+            {puedeResponder
+              ? "Atiende las observaciones del acta, responde cada una, actualiza tus documentos y vuelve a enviar el protocolo. Se evaluará en una nueva ronda conservando el historial de la anterior."
+              : "Atiende las siguientes observaciones, actualiza tus documentos y vuelve a enviar el protocolo. Se evaluará en una nueva ronda conservando el historial de la anterior."}
           </p>
-          {acta && (
-            <ListaObservaciones
-              oficio={acta.numero_oficio}
-              observaciones={observacionesActa}
+          {puedeResponder && contextoRonda ? (
+            <FormularioRespuestasObservaciones
+              className="mt-5"
+              protocoloId={id}
+              oficio={contextoRonda.actaPrevia?.numero_oficio ?? null}
+              observaciones={contextoRonda.observaciones}
+              respuestasIniciales={contextoRonda.respuestas}
             />
+          ) : (
+            acta && (
+              <ListaObservaciones
+                oficio={acta.numero_oficio}
+                observaciones={observacionesActa}
+              />
+            )
           )}
           <Link
             href={`/protocolo/${id}/editar`}
             className="btn-primary mt-5 inline-flex text-sm"
           >
-            Corregir y reenviar
+            {puedeResponder
+              ? "Corregir documentos y reenviar"
+              : "Corregir y reenviar"}
           </Link>
         </section>
       )}
@@ -183,15 +226,25 @@ export default async function VerProtocoloPage({
           <h2 className="mt-1 text-display-2">
             Atiende las observaciones menores y envía tus correcciones
           </h2>
-          <p className="mt-2 text-sm leading-relaxed text-ink-700">
-            El comité aprobó tu protocolo con observaciones menores. Atiéndelas y
-            sube la versión corregida de los documentos que cambien. Al enviar
-            tus correcciones, la Presidencia las ratificará y emitirá el
-            dictamen final{" "}
-            <strong>con la misma clave de protocolo</strong>, dejando constancia
-            de que se incorporaron las correcciones.
-          </p>
-          {acta && (
+          {puedeResponder ? (
+            <p className="mt-2 text-sm leading-relaxed text-ink-700">
+              El comité aprobó tu protocolo con observaciones menores. Responde
+              cada una, sube la versión corregida de los documentos que cambien
+              y envía tus correcciones. Los miembros del comité verificarán que
+              cada observación quedó atendida y la Presidencia emitirá el acta
+              final <strong>con la misma clave de protocolo</strong>.
+            </p>
+          ) : (
+            <p className="mt-2 text-sm leading-relaxed text-ink-700">
+              El comité aprobó tu protocolo con observaciones menores. Atiéndelas y
+              sube la versión corregida de los documentos que cambien. Al enviar
+              tus correcciones, la Presidencia las ratificará y emitirá el
+              dictamen final{" "}
+              <strong>con la misma clave de protocolo</strong>, dejando constancia
+              de que se incorporaron las correcciones.
+            </p>
+          )}
+          {!puedeResponder && acta && (
             <ListaObservaciones
               oficio={acta.numero_oficio}
               observaciones={observacionesActa}
@@ -205,7 +258,16 @@ export default async function VerProtocoloPage({
               Subir versión corregida de documentos
             </Link>
           </div>
-          <BotonEnviarCorrecciones protocoloId={id} />
+          {puedeResponder && contextoRonda ? (
+            <PanelCorreccionesMenores
+              protocoloId={id}
+              oficio={contextoRonda.actaPrevia?.numero_oficio ?? null}
+              observaciones={contextoRonda.observaciones}
+              respuestasIniciales={contextoRonda.respuestas}
+            />
+          ) : (
+            <BotonEnviarCorrecciones protocoloId={id} />
+          )}
         </section>
       )}
 
@@ -218,6 +280,20 @@ export default async function VerProtocoloPage({
             Recibimos tus correcciones a las observaciones menores. La Presidencia
             del CEICS las ratificará y emitirá el dictamen final. Recibirás un
             correo cuando el acta esté lista.
+          </p>
+        </section>
+      )}
+
+      {/* Correcciones menores enviadas: en verificación del comité */}
+      {esPropietario && enVerificacionComite && (
+        <section className="card border border-info/30 bg-info-soft/30 p-6">
+          <p className="text-eyebrow text-info">En verificación del comité</p>
+          <h2 className="mt-1 text-display-2">Correcciones enviadas</h2>
+          <p className="mt-2 text-sm leading-relaxed text-ink-700">
+            Recibimos tus correcciones a las observaciones menores. Los miembros
+            del CEICS están verificando, observación por observación, que
+            quedaron atendidas; después la Presidencia emitirá el acta de esta
+            ronda. Recibirás un correo cuando esté lista.
           </p>
         </section>
       )}
@@ -250,6 +326,18 @@ export default async function VerProtocoloPage({
           esDeRondaPrevia={actaEsDeRondaPrevia}
         />
       )}
+
+      {!enCorreccion &&
+        contextoRonda &&
+        contextoRonda.observaciones.length > 0 &&
+        respuestasGuardadas.length > 0 && (
+          <RespuestasEnviadas
+            oficio={contextoRonda.actaPrevia?.numero_oficio ?? null}
+            ronda={contextoRonda.ronda}
+            observaciones={contextoRonda.observaciones}
+            respuestas={respuestasGuardadas}
+          />
+        )}
 
       {/* Resumen */}
       {protocolo.resumen && (
@@ -430,7 +518,19 @@ export default async function VerProtocoloPage({
         protocolo.estado !== "en_evaluacion_ia" &&
         protocolo.estado !== "retirado" && (
           <section className="card p-6">
-            <PanelVotacionComite votos={votosComite} />
+            <PanelVotacionComite
+              votos={votosComite}
+              rotulo={
+                panelDeRondaActual && contextoRonda && !enCorreccion
+                  ? etiquetaRonda(contextoRonda.tipoRonda, rondaActual)
+                  : null
+              }
+              verificacionLigera={
+                panelDeRondaActual &&
+                !enCorreccion &&
+                contextoRonda?.tipoRonda === "verificacion_menores"
+              }
+            />
           </section>
         )}
 
@@ -468,6 +568,45 @@ export default async function VerProtocoloPage({
 }
 
 /** Observaciones del acta como lista numerada (una por renglón del acta). */
+/** Lo que el investigador respondió a cada observación (solo lectura). */
+function RespuestasEnviadas({
+  oficio,
+  ronda,
+  observaciones,
+  respuestas,
+}: {
+  oficio: string | null;
+  ronda: number;
+  observaciones: ObservacionActa[];
+  respuestas: { numero: number; respuesta: string }[];
+}) {
+  const porNumero = new Map(respuestas.map((r) => [r.numero, r.respuesta]));
+  return (
+    <section className="card p-6">
+      <h2 className="text-sm font-semibold text-ink-700">
+        Respuestas a las observaciones{oficio ? ` del oficio ${oficio}` : ""} ·
+        ronda {ronda}
+      </h2>
+      <ol className="mt-3 space-y-3">
+        {observaciones.map((o) => (
+          <li key={o.numero} className="rounded-md bg-bg-1 p-4 text-sm leading-relaxed">
+            <p className="text-ink-800">
+              <span className="font-semibold text-ink-900">
+                Observación {o.numero}.
+              </span>{" "}
+              {o.texto}
+            </p>
+            <p className="mt-2 whitespace-pre-line text-ink-700">
+              <span className="font-medium text-ink-900">Respuesta:</span>{" "}
+              {porNumero.get(o.numero)?.trim() || "Sin respuesta registrada."}
+            </p>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 function ListaObservaciones({
   oficio,
   observaciones,

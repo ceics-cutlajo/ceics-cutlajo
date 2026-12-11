@@ -20,7 +20,19 @@ const COLOR_VOTO: Record<TipoVoto, string> = {
   abstener: "bg-ink-100 text-ink-600",
 };
 
-function etiquetaEstado(v: VotoMiembro): { texto: string; clase: string } {
+/**
+ * En la verificación de observaciones menores el voto no es sobre el
+ * protocolo completo, sino sobre si las observaciones quedaron atendidas.
+ */
+const ETIQUETA_VERIFICACION: Partial<Record<TipoVoto, string>> = {
+  aprobar: "Conforme",
+  aprobar_con_observaciones: "Persisten observaciones",
+};
+
+function etiquetaEstado(
+  v: VotoMiembro,
+  verificacionLigera: boolean,
+): { texto: string; clase: string } {
   if (v.estado === "pendiente") {
     return { texto: "Pendiente", clase: "border border-ink-200 text-ink-400" };
   }
@@ -28,7 +40,12 @@ function etiquetaEstado(v: VotoMiembro): { texto: string; clase: string } {
     return { texto: "En conflicto de interés", clase: "bg-ink-100 text-ink-500" };
   }
   const voto = v.voto ?? "abstener";
-  return { texto: ETIQUETA_VOTO[voto], clase: COLOR_VOTO[voto] };
+  return {
+    texto:
+      (verificacionLigera ? ETIQUETA_VERIFICACION[voto] : undefined) ??
+      ETIQUETA_VOTO[voto],
+    clase: COLOR_VOTO[voto],
+  };
 }
 
 function fechaCorta(iso: string): string {
@@ -42,10 +59,16 @@ export function PanelVotacionComite({
   votos,
   className = "",
   titulo = "Votación del comité",
+  rotulo = null,
+  verificacionLigera = false,
 }: {
   votos: VotoMiembro[];
   className?: string;
   titulo?: string;
+  /** Modalidad de la ronda que se muestra: "Re-evaluación · ronda 2". */
+  rotulo?: string | null;
+  /** La ronda es una verificación de observaciones menores (voto ligero). */
+  verificacionLigera?: boolean;
 }) {
   const emitidos = votos.filter((v) => v.estado === "voto").length;
   const totalVotantes = votos.filter((v) => v.estado !== "conflicto").length;
@@ -59,6 +82,14 @@ export function PanelVotacionComite({
           {emitidos === 1 ? "voto emitido" : "votos emitidos"}
         </span>
       </div>
+      {rotulo && (
+        <p className="mt-1 text-xs text-ink-500">
+          <span className="font-medium text-info">{rotulo}</span>
+          {verificacionLigera
+            ? " — cada integrante indica si las observaciones menores quedaron atendidas."
+            : ""}
+        </p>
+      )}
       {votos.length === 0 ? (
         <p className="mt-3 text-sm text-ink-500">
           Aún no hay miembros del comité registrados.
@@ -66,7 +97,7 @@ export function PanelVotacionComite({
       ) : (
         <ul className="mt-4 divide-y divide-ink-150">
           {votos.map((v) => {
-            const e = etiquetaEstado(v);
+            const e = etiquetaEstado(v, verificacionLigera);
             return (
               <li
                 key={v.miembroId}

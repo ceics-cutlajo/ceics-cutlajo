@@ -12,6 +12,7 @@ import { ETIQUETAS_CATEGORIA, CATEGORIAS, type Categoria } from "@/lib/checklist
 import type { PreDictamen, BloqueEvaluado, ItemEvaluado } from "@/lib/ia/schema-pre-dictamen";
 import type { EvaluacionConBloques } from "@/lib/evaluaciones/queries";
 import { FormularioVoto } from "./formulario-voto";
+import type { VerificacionRonda } from "./verificacion";
 
 type DocumentoConUrl = DocumentoRow & { urlDescarga: string | null };
 
@@ -49,6 +50,8 @@ type Props = {
   rondaActual: number;
   evaluacionPrevia: EvaluacionConBloques | null;
   progresoVotacion: { emitidos: number; decisivos: number; total: number };
+  /** Observaciones del acta anterior por verificar (null si no aplica). */
+  verificacion: VerificacionRonda | null;
   /** Pre-dictamen de la ronda en curso (el único válido para votar). */
   preInforme: PreInforme | null;
   /**
@@ -375,6 +378,7 @@ export function Revisar(props: Props) {
         esPresidente={props.esPresidente}
         evaluacionPrevia={props.evaluacionPrevia}
         progresoVotacion={props.progresoVotacion}
+        verificacion={props.verificacion}
       />
     </div>
   );

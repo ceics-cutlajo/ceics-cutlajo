@@ -287,7 +287,9 @@ function generarMensajeContextual(
     case "en_revision_comite": {
       const ronda =
         timeline.etapaActual === 5
-          ? `Re-evaluación por el comité (ronda ${timeline.rondaComite}) sobre la versión corregida.`
+          ? timeline.tipoRonda === "verificacion_menores"
+            ? `Verificación de observaciones menores por el comité (ronda ${timeline.rondaComite}): cada miembro revisa si quedaron atendidas en la versión corregida.`
+            : `Re-evaluación por el comité (ronda ${timeline.rondaComite}) sobre la versión corregida.`
           : "El comité está evaluando el protocolo.";
       if (progreso && progreso.total > 0) {
         return `${ronda} ${progreso.emitidos} de ${progreso.total} miembro${progreso.total === 1 ? "" : "s"} ${progreso.emitidos === 1 ? "ha emitido" : "han emitido"} su voto.`;
@@ -298,14 +300,19 @@ function generarMensajeContextual(
       return "El comité solicitó correcciones. El investigador principal debe atender las observaciones y reenviar.";
     case "correcciones_menores":
       return "El investigador atendió las observaciones menores y envió sus correcciones. La Presidencia ratificará y emitirá el dictamen final.";
-    case "listo_dictamen":
+    case "listo_dictamen": {
+      const cierre =
+        timeline.tipoRonda === "verificacion_menores"
+          ? "El comité concluyó la verificación de las observaciones."
+          : "El comité concluyó su evaluación.";
       return firmaPorDelegacion
-        ? "El comité concluyó su evaluación. La Secretaría debe emitir el dictamen final y firmar el acta por delegación del Presidente."
-        : "El comité concluyó su evaluación. El Presidente debe emitir el dictamen final y firmar el acta.";
+        ? `${cierre} La Secretaría debe emitir el dictamen final y firmar el acta por delegación del Presidente.`
+        : `${cierre} El Presidente debe emitir el dictamen final y firmar el acta.`;
+    }
     case "aprobado":
       return "Protocolo aprobado por el CEICS. El acta oficial está disponible.";
     case "aprobado_con_observaciones":
-      return "Protocolo aprobado con observaciones. El acta oficial incluye los puntos a vigilar durante el seguimiento.";
+      return "Protocolo aprobado con observaciones menores. El investigador principal debe atender las observaciones del acta y enviar sus correcciones para que se emita el acta final.";
     case "rechazado":
       return "Protocolo no aprobado por el CEICS. Consulte el acta para conocer los motivos.";
     case "retirado":

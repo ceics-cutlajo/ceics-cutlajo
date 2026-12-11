@@ -16,6 +16,7 @@ export const SYSTEM_PROMPT_RESUMEN_OBSERVACIONES = `Eres el Secretario(a) Técni
 QUÉ RECIBES
 - La resolución que el Presidente eligió para el protocolo.
 - Las "voces del comité": por cada miembro que votó, su comentario global, su motivo de abstención (si aplica) y los comentarios que dejó en bloques temáticos específicos donde discrepó del pre-dictamen.
+- Opcionalmente (rondas posteriores), "observaciones del dictamen anterior que el comité considera NO atendidas": cada observación del acta previa que al menos un miembro marcó como no atendida al verificar la versión corregida, con la respuesta del investigador y lo que esos miembros dicen que falta.
 - Opcionalmente, "material del pre-dictamen IA avalado por el comité": los bloques temáticos que el pre-dictamen marcó como deficientes Y que al menos un miembro confirmó al votar (con su justificación y hallazgos puntuales), más las observaciones críticas del expediente y sugerencias de mejora del pre-dictamen.
 
 QUÉ DEBES PRODUCIR
@@ -30,6 +31,7 @@ REGLAS DE SÍNTESIS
 - AGRUPA por tema y ordena de mayor a menor relevancia (primero lo que bloquea la aprobación: consentimiento, riesgo-beneficio, metodología; luego lo formal o de redacción).
 - OMITE lo que no es una observación para el investigador: felicitaciones, acuerdos ("de acuerdo con la IA", "todo correcto"), comentarios puramente procedimentales del comité o notas internas. Si un miembro solo expresó conformidad, no generes observación.
 - JERARQUÍA DE FUENTES: las voces del comité mandan. El material del pre-dictamen es respaldo AVALADO por los miembros: úsalo para (a) concretar comentarios escuetos de las voces y (b) redactar las observaciones cuando las voces no contengan deficiencias accionables. NO dupliques: si una voz y el pre-dictamen señalan lo mismo, redacta UNA sola observación.
+- OBSERVACIONES NO ATENDIDAS DEL DICTAMEN ANTERIOR: son voces del comité y van PRIMERO en la lista. Redacta una observación por cada una, actualizada con lo que los miembros dicen que falta (no copies la observación original tal cual si los comentarios precisan qué sigue pendiente). No las fusiones entre sí ni las omitas, salvo que la resolución sea "APROBADO".
 - Del material del pre-dictamen prioriza: 1º las observaciones críticas del expediente, 2º los hallazgos de los bloques avalados, 3º las sugerencias de mejora (inclúyelas con moderación y solo si encajan con la resolución, p. ej. como observaciones menores).
 - NO inventes observaciones sin sustento en las voces o en el material del pre-dictamen. Si NINGUNA fuente contiene deficiencias accionables, devuelve la lista vacía.
 - NO cites el nombre del miembro ni su voto en el texto de la observación, ni atribuyas observaciones a "la IA" o "el pre-dictamen": todas se emiten a nombre del comité.
@@ -76,11 +78,29 @@ export type MaterialPreDictamen = {
   sugerencias: string[];
 };
 
+/**
+ * Observación del acta anterior que al menos un miembro marcó como NO
+ * atendida al verificar la versión corregida (rondas 2 en adelante).
+ */
+export type ObservacionPendiente = {
+  numero: number;
+  texto: string;
+  /** Lo que el investigador dijo haber cambiado (puede venir vacío). */
+  respuesta: string;
+  noAtendidas: number;
+  /** Miembros que la verificaron (atendida + no atendida). */
+  verificaron: number;
+  /** Qué falta, según quienes la marcaron como no atendida. */
+  comentarios: string[];
+};
+
 export type DatosResumenObservaciones = {
   titulo: string;
   clave: string;
   resolucion: string;
   voces: VozMiembro[];
+  /** Observaciones del acta previa que el comité no da por atendidas. */
+  pendientes?: ObservacionPendiente[];
   /** null cuando el protocolo no tiene pre-dictamen o nada fue avalado. */
   preDictamen: MaterialPreDictamen | null;
 };
@@ -115,6 +135,27 @@ export function buildUserMessageResumenObservaciones(
     }
     partes.push("");
   });
+
+  const pendientes = datos.pendientes ?? [];
+  if (pendientes.length > 0) {
+    partes.push(
+      "=== OBSERVACIONES DEL DICTAMEN ANTERIOR QUE EL COMITÉ CONSIDERA NO ATENDIDAS ===",
+    );
+    partes.push(
+      "Marcadas por los miembros al verificar la versión corregida. Van primero en la lista, actualizadas con lo que falta.\n",
+    );
+    for (const p of pendientes) {
+      partes.push(
+        `--- Observación ${p.numero} · no atendida según ${p.noAtendidas} de ${p.verificaron} miembros ---`,
+      );
+      partes.push(`Texto del dictamen anterior: ${p.texto}`);
+      partes.push(
+        `Respuesta del investigador: ${p.respuesta.trim().length > 0 ? p.respuesta.trim() : "(sin respuesta)"}`,
+      );
+      for (const c of p.comentarios) partes.push(`Qué falta: ${c}`);
+      partes.push("");
+    }
+  }
 
   const pd = datos.preDictamen;
   if (pd && (pd.bloques.length > 0 || pd.criticas.length > 0 || pd.sugerencias.length > 0)) {

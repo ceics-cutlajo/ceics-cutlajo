@@ -17,12 +17,15 @@ const VIGENCIAS = [6, 12, 24] as const;
 export function FormularioDictamen({
   protocoloId,
   resolucionPrerellenada,
+  vigenciaInicial = 12,
   opcionesResolucion,
   claveProtocolo,
   ipNombre,
 }: {
   protocoloId: string;
   resolucionPrerellenada: Resolucion;
+  /** En rondas posteriores se propone la vigencia del acta anterior. */
+  vigenciaInicial?: 6 | 12 | 24;
   opcionesResolucion: readonly Resolucion[];
   claveProtocolo: string;
   ipNombre: string;
@@ -33,7 +36,7 @@ export function FormularioDictamen({
   const [resolucion, setResolucion] = useState<Resolucion>(
     resolucionPrerellenada,
   );
-  const [vigenciaMeses, setVigenciaMeses] = useState<6 | 12 | 24>(12);
+  const [vigenciaMeses, setVigenciaMeses] = useState<6 | 12 | 24>(vigenciaInicial);
   const [sesionTipo, setSesionTipo] = useState<"ordinaria" | "extraordinaria">(
     "ordinaria",
   );
