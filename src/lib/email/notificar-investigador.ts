@@ -1,6 +1,7 @@
 /**
  * Envío del acta al Investigador Principal cuando el Presidente emite el
- * dictamen final. Adjunta DOCX y PDF al correo.
+ * dictamen final. Adjunta SOLO el PDF (ADR-012: el acta no circula en
+ * formatos editables).
  *
  * Mismo patrón fail-soft que `notificar-presidente`: si falla el envío se
  * loggea, pero la emisión del acta NO debe revertirse.
@@ -22,9 +23,7 @@ export type NotificacionInvestigadorInput = {
   vigenciaMeses: number;
   fechaVencimientoLarga: string;
   observaciones: string[];
-  docxBase64: string;
-  pdfBase64: string | null;
-  docxNombreArchivo: string;
+  pdfBase64: string;
   pdfNombreArchivo: string;
 };
 
@@ -60,12 +59,9 @@ export async function notificarInvestigador(
         text: construirTexto(input),
         attachments: [
           {
-            filename: input.docxNombreArchivo,
-            content: input.docxBase64,
+            filename: input.pdfNombreArchivo,
+            content: input.pdfBase64,
           },
-          ...(input.pdfBase64
-            ? [{ filename: input.pdfNombreArchivo, content: input.pdfBase64 }]
-            : []),
         ],
       }),
     });
@@ -113,9 +109,7 @@ function construirTexto(i: NotificacionInvestigadorInput): string {
     `Resolución: ${i.resolucion}`,
     `Vigencia del dictamen: ${i.vigenciaMeses} meses (hasta ${i.fechaVencimientoLarga}).`,
     obsTexto,
-    i.pdfBase64
-      ? `Encuentras el acta oficial adjunta en formato PDF y DOCX. También puedes consultar el expediente del protocolo en la plataforma:`
-      : `Encuentras el acta oficial adjunta en formato DOCX. También puedes consultar el expediente del protocolo en la plataforma:`,
+    `Encuentras el acta oficial adjunta en formato PDF. También puedes consultar el expediente del protocolo en la plataforma:`,
     link,
     ``,
     `— Sistema CEICS CUTLAJO`,
@@ -170,7 +164,7 @@ function construirHtml(i: NotificacionInvestigadorInput): string {
       </div>
       ${obsHtml}
       <p style="margin:24px 0 16px 0;font-size:14px;line-height:1.6;">
-        El acta oficial está adjunta a este correo en formato ${i.pdfBase64 ? "<strong>PDF</strong> y <strong>DOCX</strong>" : "<strong>DOCX</strong>"}. También puedes consultar el expediente completo en la plataforma:
+        El acta oficial está adjunta a este correo en formato <strong>PDF</strong>. También puedes consultar el expediente completo en la plataforma:
       </p>
       <div style="text-align:center;margin:24px 0 8px 0;">
         <a href="${link}" style="display:inline-block;background:${EMAIL_COLORES.cta};color:#ffffff;text-decoration:none;padding:12px 28px;border-radius:8px;font-size:15px;font-weight:500;">

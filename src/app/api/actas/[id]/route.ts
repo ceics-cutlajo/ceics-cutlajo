@@ -1,5 +1,5 @@
 /**
- * Descarga del acta oficial (PDF o DOCX) por redirección a URL firmada FRESCA.
+ * Descarga del acta oficial (solo PDF) por redirección a URL firmada FRESCA.
  *
  * Mismo motivo que /api/documentos/[id]: las firmas de Supabase Storage caducan
  * (claim `exp`). Antes el acta se firmaba al renderizar la página con 10 min de
@@ -7,7 +7,9 @@
  * Aquí se firma en el instante del clic, así nunca está vencida, y se autoriza
  * cada descarga (miembro del comité o el investigador dueño del protocolo).
  *
- * Formato por querystring: ?f=pdf (por defecto) o ?f=docx.
+ * ADR-012: el acta se emite y circula únicamente en PDF. El DOCX editable
+ * permitía modificaciones posteriores a la emisión; esta ruta ya no lo sirve
+ * ni para actas antiguas que aún lo tengan en el almacén.
  */
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -23,8 +25,6 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  const formato =
-    new URL(request.url).searchParams.get("f") === "docx" ? "docx" : "pdf";
 
   // Sesión obligatoria (si no hay, obtenerUsuarioActual redirige a /login).
   const usuario = await obtenerUsuarioActual();
@@ -32,7 +32,7 @@ export async function GET(
   const admin = createAdminClient();
   const { data: acta } = await admin
     .from("actas")
-    .select("protocolo_id, docx_storage_path, pdf_storage_path")
+    .select("protocolo_id, pdf_storage_path")
     .eq("id", id)
     .single();
 
@@ -58,11 +58,10 @@ export async function GET(
     return NextResponse.json({ error: "No autorizado" }, { status: 403 });
   }
 
-  const path =
-    formato === "docx" ? acta.docx_storage_path : acta.pdf_storage_path;
+  const path = acta.pdf_storage_path;
   if (!path) {
     return NextResponse.json(
-      { error: "El acta no tiene ese formato disponible" },
+      { error: "El acta no tiene PDF disponible" },
       { status: 404 },
     );
   }

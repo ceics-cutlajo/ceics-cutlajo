@@ -127,10 +127,7 @@ export default async function ComiteProtocoloPage({
     submitted_at: datos.protocolo.submitted_at,
     versionMaxPreInforme: preInformeRow?.version ?? 0,
   });
-  const docxUrl = acta?.docx_storage_path
-    ? `/api/actas/${acta.id}?f=docx`
-    : null;
-  const pdfUrl = acta?.pdf_storage_path ? `/api/actas/${acta.id}?f=pdf` : null;
+  const pdfUrl = acta?.pdf_storage_path ? `/api/actas/${acta.id}` : null;
   const actaPrev = actaPrevResp.data;
   const observacionesPrevias = actaPrev?.observaciones
     ? {
@@ -207,7 +204,6 @@ export default async function ComiteProtocoloPage({
           vigenciaMeses={acta.vigencia_meses}
           fechaVencimientoIso={acta.fecha_vencimiento}
           hashFolio={acta.hash_folio}
-          docxUrl={docxUrl}
           pdfUrl={pdfUrl}
           enviadaAt={acta.enviada_a_investigador_at}
         />

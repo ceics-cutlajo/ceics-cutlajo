@@ -73,11 +73,11 @@ export const MARCO_NORMATIVO_DEFAULT: ReadonlyArray<string> = [
   "Estatuto General de la Universidad de Guadalajara y Código de Ética UDG.",
 ];
 
-/** Path en Storage para el DOCX o PDF del acta. */
+/** Path en Storage para el PDF del acta (único formato de emisión, ADR-012). */
 export function pathActa(
   protocoloId: string,
   numeroOficio: string,
-  ext: "docx" | "pdf",
+  ext: "pdf",
 ): string {
   // numeroOficio: CEICS-CUTLAJO/2026/001 → ceics-cutlajo-2026-001
   const slug = numeroOficio

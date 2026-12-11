@@ -13,7 +13,6 @@ export type CardActaProps = {
   vigenciaMeses: number;
   fechaVencimientoIso: string | null;
   hashFolio: string;
-  docxUrl: string | null;
   pdfUrl: string | null;
   enviadaAt: string | null;
   /** Muestra el aviso de "correo no enviado" + botón de reenvío
@@ -84,16 +83,6 @@ export function CardActa(props: CardActaProps) {
             rel="noopener noreferrer"
           >
             Descargar PDF
-          </a>
-        )}
-        {props.docxUrl && (
-          <a
-            href={props.docxUrl}
-            className="btn-secondary text-sm"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Descargar DOCX
           </a>
         )}
       </div>

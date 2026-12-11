@@ -424,7 +424,6 @@ export async function obtenerActaPorProtocolo(protocoloId: string): Promise<
       vigencia_meses: number;
       fecha_vencimiento: string | null;
       observaciones: string | null;
-      docx_storage_path: string | null;
       pdf_storage_path: string | null;
       hash_folio: string;
       enviada_a_investigador_at: string | null;
@@ -436,7 +435,7 @@ export async function obtenerActaPorProtocolo(protocoloId: string): Promise<
   const { data } = await admin
     .from("actas")
     .select(
-      "id, ronda, numero_oficio, fecha_emision, resolucion, vigencia_meses, fecha_vencimiento, observaciones, docx_storage_path, pdf_storage_path, hash_folio, enviada_a_investigador_at",
+      "id, ronda, numero_oficio, fecha_emision, resolucion, vigencia_meses, fecha_vencimiento, observaciones, pdf_storage_path, hash_folio, enviada_a_investigador_at",
     )
     .eq("protocolo_id", protocoloId)
     .order("ronda", { ascending: false })

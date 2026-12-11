@@ -137,7 +137,7 @@ export function FormularioDictamen({
           Ajusta lo que sea necesario antes de emitir el dictamen del protocolo{" "}
           <strong>{claveProtocolo}</strong> para {ipNombre}. Una vez emitida, el
           acta queda registrada con número de oficio único y se envía por correo
-          al investigador con DOCX y PDF adjuntos.
+          al investigador con el PDF adjunto.
         </p>
       </header>
 
@@ -330,10 +330,11 @@ export function FormularioDictamen({
                 ¿Confirmas la emisión del acta?
               </p>
               <p className="mt-2 leading-relaxed text-ink-700">
-                Se asignará un número de oficio único, se generará el DOCX y
-                PDF, y se enviará al IP por correo con los archivos adjuntos.
-                Esta acción <strong>no se puede deshacer</strong>; el acta queda
-                inmutable conforme al Reglamento Interno del CEICS.
+                Se asignará un número de oficio único, se generará el acta en
+                PDF (único formato de emisión) y se enviará al IP por correo
+                con el archivo adjunto. Esta acción{" "}
+                <strong>no se puede deshacer</strong>; el acta queda inmutable
+                conforme al Reglamento Interno del CEICS.
               </p>
               <ul className="mt-3 list-disc space-y-1 pl-5 text-ink-700">
                 <li>

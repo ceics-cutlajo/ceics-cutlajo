@@ -70,8 +70,7 @@ export default async function VerProtocoloPage({
   // Acta (si ya fue emitida)
   // Enlaces del acta: se firman al dar clic (ruta /api/actas/[id]), no aquí,
   // para que nunca caduquen mientras se ve el expediente.
-  const actaDocxUrl = acta?.docx_storage_path ? `/api/actas/${acta.id}?f=docx` : null;
-  const actaPdfUrl = acta?.pdf_storage_path ? `/api/actas/${acta.id}?f=pdf` : null;
+  const actaPdfUrl = acta?.pdf_storage_path ? `/api/actas/${acta.id}` : null;
 
   // Votación del comité sobre este protocolo (transparencia).
   const votosComite = await resumenVotacionProtocolo(id, undefined, {
@@ -209,7 +208,6 @@ export default async function VerProtocoloPage({
           vigenciaMeses={acta.vigencia_meses}
           fechaVencimientoIso={acta.fecha_vencimiento}
           hashFolio={acta.hash_folio}
-          docxUrl={actaDocxUrl}
           pdfUrl={actaPdfUrl}
           enviadaAt={acta.enviada_a_investigador_at}
         />

@@ -4,9 +4,10 @@
  * Server actions del módulo de actas (sesión 9b).
  *
  * Acción principal: `emitirDictamenAction(input)` — solo Presidente. Genera
- * DOCX + PDF, los sube a Storage, inserta la fila en `actas`, cambia el
+ * el acta SOLO en PDF (un DOCX editable permitiría modificar el acta después
+ * de emitida), la sube a Storage, inserta la fila en `actas`, cambia el
  * estado del protocolo al resultado final, registra evento y dispara email
- * al IP con adjuntos.
+ * al IP con el PDF adjunto.
  *
  * Patrón:
  *   - service_role + filtrado manual por usuarios.id (ADR-010 pendiente)
@@ -23,7 +24,6 @@ import {
   type EmitirDictamenInput,
 } from "./schemas";
 import { obtenerDatosBaseActa, obtenerActaRondaPrevia } from "./queries";
-import { generarActaDocx } from "./generar-docx";
 import { generarActaPdf } from "./generar-pdf";
 import {
   fechaLarga,
@@ -181,9 +181,8 @@ export async function emitirDictamenAction(
   ActionResult<{
     actaId: string;
     numeroOficio: string;
-    docxPath: string;
     pdfPath: string;
-    /** Mensaje no bloqueante para el firmante (p. ej. PDF o correo fallidos). */
+    /** Mensaje no bloqueante para el firmante (p. ej. correo fallido). */
     advertencia?: string;
   }>
 > {
@@ -212,7 +211,7 @@ export async function emitirDictamenAction(
   const { data: actaExistente } = await admin
     .from("actas")
     .select(
-      "id, numero_oficio, docx_storage_path, pdf_storage_path, resolucion, vigencia_meses, fecha_emision, fecha_vencimiento",
+      "id, numero_oficio, pdf_storage_path, resolucion, vigencia_meses, fecha_emision, fecha_vencimiento",
     )
     .eq("protocolo_id", datos.protocoloId)
     .eq("ronda", rondaActual)
@@ -254,7 +253,6 @@ export async function emitirDictamenAction(
       data: {
         actaId: actaExistente.id,
         numeroOficio: actaExistente.numero_oficio,
-        docxPath: actaExistente.docx_storage_path ?? "",
         pdfPath: actaExistente.pdf_storage_path ?? "",
         advertencia,
       },
@@ -466,48 +464,25 @@ export async function emitirDictamenAction(
     },
   };
 
-  // 8. Generar DOCX (obligatorio) y PDF (fail-soft).
-  //    pdfkit tiene bugs intermitentes en serverless de Vercel; el flujo no
-  //    debe bloquearse si el PDF falla. Migración a pdf-lib pendiente 9c.
-  let docxBuffer: Buffer;
-  try {
-    docxBuffer = await generarActaDocx(datosActa);
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : "Error generando DOCX.";
-    return { ok: false, error: `No se pudo generar el DOCX: ${msg}` };
-  }
-  let pdfBuffer: Buffer | null = null;
+  // 8. Generar PDF — único formato de emisión (ADR-012): un DOCX editable
+  //    permitiría modificar el acta después de emitida. Obligatorio: si el
+  //    PDF falla, la emisión falla completa y el Presidente reintenta.
+  let pdfBuffer: Buffer;
   try {
     pdfBuffer = await generarActaPdf(datosActa);
   } catch (e) {
-    console.error(
-      "[emitirDictamenAction] generarActaPdf fallo (fail-soft):",
-      e instanceof Error ? e.message : e,
-    );
+    const msg = e instanceof Error ? e.message : "Error generando PDF.";
+    return { ok: false, error: `No se pudo generar el PDF del acta: ${msg}` };
   }
 
   // 9. Subir a Storage
-  const docxPath = pathActa(datos.protocoloId, numeroOficioStr, "docx");
-  let pdfPath = pdfBuffer ? pathActa(datos.protocoloId, numeroOficioStr, "pdf") : null;
-  const upDocx = await admin.storage.from(BUCKET).upload(docxPath, docxBuffer, {
-    contentType:
-      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  const pdfPath = pathActa(datos.protocoloId, numeroOficioStr, "pdf");
+  const upPdf = await admin.storage.from(BUCKET).upload(pdfPath, pdfBuffer, {
+    contentType: "application/pdf",
     upsert: true,
   });
-  if (upDocx.error) {
-    return { ok: false, error: `No se pudo subir el DOCX: ${upDocx.error.message}` };
-  }
-  if (pdfBuffer && pdfPath) {
-    const upPdf = await admin.storage.from(BUCKET).upload(pdfPath, pdfBuffer, {
-      contentType: "application/pdf",
-      upsert: true,
-    });
-    if (upPdf.error) {
-      console.error("[emitirDictamenAction] subida PDF fallo (fail-soft):", upPdf.error.message);
-      pdfBuffer = null;
-      // También la ruta: si quedara, el acta apuntaría a un PDF inexistente.
-      pdfPath = null;
-    }
+  if (upPdf.error) {
+    return { ok: false, error: `No se pudo subir el PDF: ${upPdf.error.message}` };
   }
 
   // 10. INSERT en `actas`
@@ -547,15 +522,14 @@ export async function emitirDictamenAction(
       marco_normativo: marcoNormativo,
       hash_folio: hashFolio,
       url_validacion: urlValidacion,
-      docx_storage_path: docxPath,
-      pdf_storage_path: pdfPath ?? null,
+      docx_storage_path: null,
+      pdf_storage_path: pdfPath,
     })
     .select("id")
     .single();
   if (errActa || !insertActa) {
     // Rollback de Storage
-    const aBorrar = [docxPath, ...(pdfPath ? [pdfPath] : [])];
-    await admin.storage.from(BUCKET).remove(aBorrar);
+    await admin.storage.from(BUCKET).remove([pdfPath]);
     return {
       ok: false,
       error: `No se pudo registrar el acta: ${errActa?.message ?? "error desconocido"}`,
@@ -613,10 +587,8 @@ export async function emitirDictamenAction(
   // vía `advertencia` y queda en la bitácora para poder reenviar).
   let correoFallo: string | null = null;
   if (base.ip.correo) {
-    const docxBase64 = docxBuffer.toString("base64");
-    const pdfBase64 = pdfBuffer ? pdfBuffer.toString("base64") : null;
+    const pdfBase64 = pdfBuffer.toString("base64");
     const consecutivoSlug = numeroOficioStr.replace(/\//g, "-");
-    const docxNombre = `Acta-${consecutivoSlug}.docx`;
     const pdfNombre = `Acta-${consecutivoSlug}.pdf`;
     const r = await notificarInvestigador({
       protocoloId: datos.protocoloId,
@@ -629,9 +601,7 @@ export async function emitirDictamenAction(
       vigenciaMeses: datos.vigenciaMeses,
       fechaVencimientoLarga: fechaVencimientoLarga,
       observaciones: datos.observaciones,
-      docxBase64,
       pdfBase64,
-      docxNombreArchivo: docxNombre,
       pdfNombreArchivo: pdfNombre,
     }).catch((e) => {
       console.error("[emitirDictamenAction] notificarInvestigador error:", e);
@@ -666,11 +636,6 @@ export async function emitirDictamenAction(
   revalidatePath("/dashboard");
 
   const advertencias: string[] = [];
-  if (!pdfPath) {
-    advertencias.push(
-      "El acta quedó emitida solo con DOCX: la versión PDF falló al generarse o subirse.",
-    );
-  }
   if (correoFallo) {
     advertencias.push(
       "El correo con el acta al investigador NO se envió; puedes reenviarlo desde la tarjeta del acta en la página del protocolo.",
@@ -682,8 +647,7 @@ export async function emitirDictamenAction(
     data: {
       actaId: insertActa.id,
       numeroOficio: numeroOficioStr,
-      docxPath,
-      pdfPath: pdfPath ?? "",
+      pdfPath,
       advertencia: advertencias.length > 0 ? advertencias.join(" ") : undefined,
     },
   };
@@ -717,7 +681,7 @@ export async function reenviarActaInvestigadorAction(
   const { data: acta } = await admin
     .from("actas")
     .select(
-      "id, protocolo_id, numero_oficio, resolucion, vigencia_meses, fecha_vencimiento, observaciones, docx_storage_path, pdf_storage_path",
+      "id, protocolo_id, numero_oficio, resolucion, vigencia_meses, fecha_vencimiento, observaciones, pdf_storage_path",
     )
     .eq("id", actaId)
     .maybeSingle();
@@ -742,25 +706,23 @@ export async function reenviarActaInvestigadorAction(
     ip.apellido_materno ? " " + ip.apellido_materno : ""
   }`.trim();
 
-  // Adjuntos desde Storage (el DOCX es obligatorio; el PDF puede no existir).
-  if (!acta.docx_storage_path) {
-    return { ok: false, error: "El acta no tiene DOCX en el almacén; no se puede reenviar." };
-  }
-  const docxDl = await admin.storage.from(BUCKET).download(acta.docx_storage_path);
-  if (docxDl.error || !docxDl.data) {
+  // Adjunto desde Storage: solo PDF (ADR-012, el acta se emite y circula
+  // únicamente en PDF). Actas antiguas sin PDF no se reenvían tal cual.
+  if (!acta.pdf_storage_path) {
     return {
       ok: false,
-      error: `No se pudo descargar el DOCX del acta: ${docxDl.error?.message ?? "vacío"}`,
+      error:
+        "El acta no tiene PDF en el almacén; no se puede reenviar. (Las actas se emiten solo en PDF.)",
     };
   }
-  const docxBase64 = Buffer.from(await docxDl.data.arrayBuffer()).toString("base64");
-  let pdfBase64: string | null = null;
-  if (acta.pdf_storage_path) {
-    const pdfDl = await admin.storage.from(BUCKET).download(acta.pdf_storage_path);
-    if (!pdfDl.error && pdfDl.data) {
-      pdfBase64 = Buffer.from(await pdfDl.data.arrayBuffer()).toString("base64");
-    }
+  const pdfDl = await admin.storage.from(BUCKET).download(acta.pdf_storage_path);
+  if (pdfDl.error || !pdfDl.data) {
+    return {
+      ok: false,
+      error: `No se pudo descargar el PDF del acta: ${pdfDl.error?.message ?? "vacío"}`,
+    };
   }
+  const pdfBase64 = Buffer.from(await pdfDl.data.arrayBuffer()).toString("base64");
 
   const resDb = acta.resolucion as keyof typeof RESOLUCION_UI_DESDE_DB;
   const observaciones = (acta.observaciones ?? "")
@@ -780,9 +742,7 @@ export async function reenviarActaInvestigadorAction(
     vigenciaMeses: acta.vigencia_meses,
     fechaVencimientoLarga: acta.fecha_vencimiento ? fechaLarga(acta.fecha_vencimiento) : "",
     observaciones,
-    docxBase64,
     pdfBase64,
-    docxNombreArchivo: `Acta-${consecutivoSlug}.docx`,
     pdfNombreArchivo: `Acta-${consecutivoSlug}.pdf`,
   }).catch((e) => {
     console.error("[reenviarActaInvestigadorAction] excepción:", e);
@@ -1042,44 +1002,23 @@ export async function ratificarCorreccionesMenoresAction(
     folio: { hash: hashFolio, url_verificacion: urlValidacion },
   };
 
-  // Generar DOCX (obligatorio) + PDF (fail-soft).
-  let docxBuffer: Buffer;
-  try {
-    docxBuffer = await generarActaDocx(datosActa);
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : "Error generando DOCX.";
-    return { ok: false, error: `No se pudo generar el DOCX: ${msg}` };
-  }
-  let pdfBuffer: Buffer | null = null;
+  // Generar PDF — único formato de emisión (ADR-012): un DOCX editable
+  // permitiría modificar el acta después de emitida. Obligatorio.
+  let pdfBuffer: Buffer;
   try {
     pdfBuffer = await generarActaPdf(datosActa);
   } catch (e) {
-    console.error(
-      "[ratificarCorreccionesMenoresAction] generarActaPdf fallo (fail-soft):",
-      e instanceof Error ? e.message : e,
-    );
+    const msg = e instanceof Error ? e.message : "Error generando PDF.";
+    return { ok: false, error: `No se pudo generar el PDF del acta: ${msg}` };
   }
 
-  const docxPath = pathActa(protocoloId, numeroOficioStr, "docx");
-  let pdfPath = pdfBuffer ? pathActa(protocoloId, numeroOficioStr, "pdf") : null;
-  const upDocx = await admin.storage.from(BUCKET).upload(docxPath, docxBuffer, {
-    contentType:
-      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  const pdfPath = pathActa(protocoloId, numeroOficioStr, "pdf");
+  const upPdf = await admin.storage.from(BUCKET).upload(pdfPath, pdfBuffer, {
+    contentType: "application/pdf",
     upsert: true,
   });
-  if (upDocx.error) {
-    return { ok: false, error: `No se pudo subir el DOCX: ${upDocx.error.message}` };
-  }
-  if (pdfBuffer && pdfPath) {
-    const upPdf = await admin.storage.from(BUCKET).upload(pdfPath, pdfBuffer, {
-      contentType: "application/pdf",
-      upsert: true,
-    });
-    if (upPdf.error) {
-      console.error("[ratificarCorreccionesMenoresAction] subida PDF fallo:", upPdf.error.message);
-      pdfBuffer = null;
-      pdfPath = null;
-    }
+  if (upPdf.error) {
+    return { ok: false, error: `No se pudo subir el PDF: ${upPdf.error.message}` };
   }
 
   const { data: insertActa, error: errActa } = await admin
@@ -1102,13 +1041,13 @@ export async function ratificarCorreccionesMenoresAction(
       marco_normativo: [...MARCO_NORMATIVO_DEFAULT],
       hash_folio: hashFolio,
       url_validacion: urlValidacion,
-      docx_storage_path: docxPath,
-      pdf_storage_path: pdfPath ?? null,
+      docx_storage_path: null,
+      pdf_storage_path: pdfPath,
     })
     .select("id")
     .single();
   if (errActa || !insertActa) {
-    await admin.storage.from(BUCKET).remove([docxPath, ...(pdfPath ? [pdfPath] : [])]);
+    await admin.storage.from(BUCKET).remove([pdfPath]);
     return {
       ok: false,
       error: `No se pudo registrar el acta: ${errActa?.message ?? "error desconocido"}`,
@@ -1159,8 +1098,7 @@ export async function ratificarCorreccionesMenoresAction(
   // Email al IP con el acta final (fail-soft).
   let correoFallo: string | null = null;
   if (base.ip.correo) {
-    const docxBase64 = docxBuffer.toString("base64");
-    const pdfBase64 = pdfBuffer ? pdfBuffer.toString("base64") : null;
+    const pdfBase64 = pdfBuffer.toString("base64");
     const consecutivoSlug = numeroOficioStr.replace(/\//g, "-");
     const r = await notificarInvestigador({
       protocoloId,
@@ -1173,9 +1111,7 @@ export async function ratificarCorreccionesMenoresAction(
       vigenciaMeses,
       fechaVencimientoLarga,
       observaciones: [],
-      docxBase64,
       pdfBase64,
-      docxNombreArchivo: `Acta-${consecutivoSlug}.docx`,
       pdfNombreArchivo: `Acta-${consecutivoSlug}.pdf`,
     }).catch((e) => {
       console.error("[ratificarCorreccionesMenoresAction] notificarInvestigador error:", e);
@@ -1206,7 +1142,6 @@ export async function ratificarCorreccionesMenoresAction(
   revalidatePath("/dashboard");
 
   const advertencias: string[] = [];
-  if (!pdfPath) advertencias.push("El acta quedó solo con DOCX: la versión PDF falló.");
   if (correoFallo)
     advertencias.push(
       "El correo con el acta al investigador NO se envió; puedes reenviarlo desde la tarjeta del acta.",
