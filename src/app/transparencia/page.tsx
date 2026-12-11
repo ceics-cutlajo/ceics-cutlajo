@@ -25,7 +25,7 @@ export default async function TransparenciaPage() {
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-10 sm:py-14">
-      <header className="mb-8">
+      <header className="mb-8 animate-fade-in-up">
         <p className="text-eyebrow text-ink-500">CEICS · CUTLAJO · UDG</p>
         <h1 className="mt-1 text-display-1">Transparencia de la votación</h1>
         <p className="mt-3 text-sm leading-relaxed text-ink-600">
@@ -37,11 +37,11 @@ export default async function TransparenciaPage() {
       </header>
 
       {protocolos.length === 0 ? (
-        <div className="card p-8 text-center text-sm text-ink-500">
+        <div className="card animate-fade-in-up p-8 text-center text-sm text-ink-500">
           No hay protocolos en revisión por el momento.
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="cascada space-y-4">
           {protocolos.map((p) => (
             <section key={p.id} className="card p-6">
               <div className="font-mono text-xs text-ink-500">

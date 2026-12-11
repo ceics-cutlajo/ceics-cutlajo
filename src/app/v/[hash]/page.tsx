@@ -120,8 +120,10 @@ function HeaderInstitucional() {
       <Image
         src="/udeg-logo-color.png"
         alt="Escudo Universidad de Guadalajara"
-        width={1594}
-        height={2056}
+        // Se dibuja a 80 px de alto: se pide ese tamaño (misma proporción del
+        // archivo, 1594 × 2056), no la imagen completa.
+        width={62}
+        height={80}
         className="h-20 w-auto object-contain"
         priority
       />

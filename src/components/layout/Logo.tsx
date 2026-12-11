@@ -31,8 +31,10 @@ export function Logo({
   const colorSub = variant === "dark" ? "text-side-muted" : "text-ink-500";
   const colorRule = variant === "dark" ? "bg-white/15" : "bg-ink-200";
   const colorEyebrow = variant === "dark" ? "text-white" : "text-brand-red";
+  // Proporción real del archivo (3298 × 810 ≈ 4.07 : 1): el espacio reservado
+  // coincide con lo que se dibuja y la barra no "brinca" al cargar la imagen.
   const logoW = size === "lg" ? 220 : 160;
-  const logoH = size === "lg" ? 64 : 46;
+  const logoH = size === "lg" ? 54 : 39;
 
   return (
     <Link href={href} className="flex flex-col gap-2 no-underline">

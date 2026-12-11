@@ -1,20 +1,25 @@
 "use client";
 
+/**
+ * Parte interactiva del expediente para el comité: dispara el análisis de IA
+ * de la ronda (si falta), lo muestra y aloja el formulario de voto. Los datos,
+ * el equipo y los documentos se dibujan en el servidor (`expediente.tsx`).
+ */
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import type {
-  ProtocoloCompleto,
-  CoInvestigadorRow,
-  DocumentoRow,
-} from "@/lib/protocolos/queries";
-import { ETIQUETAS_DOCUMENTO, type TipoDocumento } from "@/lib/protocolos/schemas";
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  CircleSlash,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { ETIQUETAS_CATEGORIA, CATEGORIAS, type Categoria } from "@/lib/checklist";
 import type { PreDictamen, BloqueEvaluado, ItemEvaluado } from "@/lib/ia/schema-pre-dictamen";
 import type { EvaluacionConBloques } from "@/lib/evaluaciones/queries";
 import { FormularioVoto } from "./formulario-voto";
 import type { VerificacionRonda } from "./verificacion";
-
-type DocumentoConUrl = DocumentoRow & { urlDescarga: string | null };
 
 type PreInforme = {
   id: string;
@@ -36,12 +41,9 @@ type PreInforme = {
 
 type Props = {
   protocoloId: string;
-  protocolo: ProtocoloCompleto;
-  coInvestigadores: CoInvestigadorRow[];
-  documentos: DocumentoConUrl[];
-  /** Versiones de rondas anteriores ya sustituidas (para comparar). */
-  documentosHistorial?: DocumentoConUrl[];
-  ipNombre: string;
+  /** Estado del protocolo: decide si se dispara el análisis y si se vota. */
+  estadoProtocolo: string;
+  recomendacionComite: string | null;
   conflictoInteres: boolean;
   esPresidente: boolean;
   /** Quien mira puede emitir el dictamen cuando la votación cierre. */
@@ -74,7 +76,7 @@ export function Revisar(props: Props) {
     if (props.preInforme) return;
     if (
       !["en_evaluacion_ia", "en_revision_comite", "listo_dictamen"].includes(
-        props.protocolo.estado,
+        props.estadoProtocolo,
       )
     )
       return;
@@ -111,199 +113,10 @@ export function Revisar(props: Props) {
         setGenerando(false);
         setErrorGen(e?.message ?? "Error de red");
       });
-  }, [props.preInforme, props.protocolo.estado, props.protocoloId, router]);
+  }, [props.preInforme, props.estadoProtocolo, props.protocoloId, router]);
 
   return (
-    <div className="space-y-6">
-      {props.conflictoInteres && !props.evaluacionPrevia && (
-        <div className="rounded-md border border-bad/30 bg-bad-soft px-4 py-3 text-sm text-bad">
-          ⚠ <strong>Conflicto de interés.</strong> Eres el Investigador Principal de este
-          protocolo. Debes confirmar abstención por COI más abajo.
-        </div>
-      )}
-
-      {/* Datos del protocolo */}
-      <section className="card p-6">
-        <h2 className="text-display-2">Datos del protocolo</h2>
-        <dl className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-          <DatoCampo label="Tipo de investigación" valor={props.protocolo.tipo_investigacion_id} />
-          <DatoCampo
-            label="Clasificación de riesgo"
-            valor={props.protocolo.clasificacion_riesgo}
-          />
-          <DatoCampo
-            label="Involucra"
-            valor={[
-              props.protocolo.involucra_humanos && "humanos",
-              props.protocolo.involucra_menores && "menores",
-              props.protocolo.involucra_datos_geneticos && "datos genéticos",
-              props.protocolo.involucra_medicamento && "medicamento",
-            ]
-              .filter(Boolean)
-              .join(", ") || "—"}
-          />
-          <DatoCampo
-            label="Área de conocimiento (SECIHTI)"
-            valor={
-              props.protocolo.area_conocimiento_id
-                ? `Área ${props.protocolo.area_conocimiento_id}`
-                : null
-            }
-          />
-        </dl>
-
-        {props.protocolo.solicita_dispensa_consentimiento && (
-          <div className="mt-4 rounded-md border border-info/30 bg-info-soft px-4 py-3 text-sm text-info">
-            El investigador solicita dispensa de consentimiento informado (estudio
-            retrospectivo / datos secundarios).
-          </div>
-        )}
-
-        {props.protocolo.resumen && (
-          <div className="mt-6">
-            <div className="text-eyebrow mb-1 text-ink-500">Resumen</div>
-            <p className="text-sm leading-relaxed text-ink-800">{props.protocolo.resumen}</p>
-          </div>
-        )}
-
-        {props.protocolo.objetivo_general && (
-          <div className="mt-6">
-            <div className="text-eyebrow mb-1 text-ink-500">Objetivo general</div>
-            <p className="text-sm leading-relaxed text-ink-800">{props.protocolo.objetivo_general}</p>
-          </div>
-        )}
-
-        {props.protocolo.objetivos_especificos.length > 0 && (
-          <div className="mt-6">
-            <div className="text-eyebrow mb-1 text-ink-500">Objetivos específicos</div>
-            <ul className="list-disc pl-5 text-sm leading-relaxed text-ink-800">
-              {props.protocolo.objetivos_especificos.map((o, i) => (
-                <li key={i}>{o}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {props.protocolo.metodologia && (
-          <div className="mt-6">
-            <div className="text-eyebrow mb-1 text-ink-500">Metodología</div>
-            <p className="text-sm leading-relaxed text-ink-800">{props.protocolo.metodologia}</p>
-          </div>
-        )}
-      </section>
-
-      {/* Equipo */}
-      <section className="card p-6">
-        <h2 className="text-display-2">Equipo de investigación</h2>
-        <p className="mt-1 text-sm text-ink-500">
-          {props.coInvestigadores.length} co-investigador
-          {props.coInvestigadores.length === 1 ? "" : "es"}
-        </p>
-        <div className="mt-4 space-y-2">
-          <div className="rounded-md border border-ink-150 px-4 py-3 text-sm">
-            <strong>{props.ipNombre}</strong> — Investigador Principal
-          </div>
-          {props.coInvestigadores.map((c) => (
-            <div key={c.id} className="rounded-md border border-ink-150 px-4 py-3 text-sm">
-              {c.nombre} {c.apellido_paterno}
-              {c.apellido_materno ? ` ${c.apellido_materno}` : ""}
-              {c.adscripcion && ` · ${c.adscripcion}`}
-              {c.email && (
-                <span className="text-ink-500"> · {c.email}</span>
-              )}
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Documentos */}
-      <section className="card p-6">
-        <h2 className="text-display-2">
-          Documentos ({props.documentos.length})
-        </h2>
-        {props.rondaActual > 1 &&
-          props.documentos.some((d) => d.ronda === props.rondaActual) && (
-            <p className="mt-1 text-sm text-ink-500">
-              Los marcados como <strong>Nuevo en ronda {props.rondaActual}</strong>{" "}
-              son las versiones corregidas que envió el investigador; las
-              versiones anteriores se conservan abajo para comparar.
-            </p>
-          )}
-        <ul className="mt-4 space-y-2">
-          {props.documentos.map((d) => (
-            <li
-              key={d.id}
-              className="flex items-center justify-between rounded-md border border-ink-150 px-4 py-3 text-sm"
-            >
-              <div>
-                <div className="flex flex-wrap items-center gap-2 font-medium">
-                  {d.tipo_documento_id === "anexo"
-                    ? `Anexo: ${d.etiqueta || "(sin etiqueta)"}`
-                    : ETIQUETAS_DOCUMENTO[d.tipo_documento_id as TipoDocumento] ??
-                      d.tipo_documento_id}
-                  {props.rondaActual > 1 && d.ronda === props.rondaActual && (
-                    <span className="rounded-full bg-good-soft px-2 py-0.5 text-[11px] font-medium text-good">
-                      Nuevo en ronda {d.ronda}
-                    </span>
-                  )}
-                  {d.ronda > props.rondaActual && (
-                    // El investigador ya subió algo para la siguiente ronda,
-                    // pero todavía no envía sus correcciones.
-                    <span className="rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-medium text-warn">
-                      En preparación · aún no enviado
-                    </span>
-                  )}
-                </div>
-                <div className="font-mono text-xs text-ink-500">
-                  {d.nombre_original} · {(d.tamano_bytes / 1024 / 1024).toFixed(2)} MB
-                </div>
-              </div>
-              {d.urlDescarga ? (
-                <a
-                  href={d.urlDescarga}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-sm font-medium text-accent hover:underline"
-                >
-                  Descargar ↓
-                </a>
-              ) : (
-                <span className="text-xs text-ink-400">No disponible</span>
-              )}
-            </li>
-          ))}
-        </ul>
-        {props.documentosHistorial && props.documentosHistorial.length > 0 && (
-          <details className="mt-4 rounded-md border border-ink-150 bg-ink-50 px-4 py-3">
-            <summary className="cursor-pointer text-sm font-medium text-ink-700">
-              Versiones anteriores ({props.documentosHistorial.length})
-            </summary>
-            <ul className="mt-3 space-y-2">
-              {props.documentosHistorial.map((d) => (
-                <li key={d.id} className="flex items-center justify-between gap-3 text-sm">
-                  <span className="min-w-0 text-ink-600">
-                    {ETIQUETAS_DOCUMENTO[d.tipo_documento_id as TipoDocumento] ??
-                      d.tipo_documento_id}{" "}
-                    <span className="text-ink-400">· ronda {d.ronda} ·</span>{" "}
-                    <span className="font-mono text-xs">{d.nombre_original}</span>
-                  </span>
-                  {d.urlDescarga && (
-                    <a
-                      href={d.urlDescarga}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="shrink-0 text-sm font-medium text-accent hover:underline"
-                    >
-                      Descargar ↓
-                    </a>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </details>
-        )}
-      </section>
-
+    <>
       {/* Pre-dictamen IA */}
       <section className="card p-6">
         <div className="flex items-center justify-between">
@@ -337,8 +150,11 @@ export function Revisar(props: Props) {
         )}
 
         {!props.preInforme && generando && (
-          <div className="mt-6 flex flex-col items-center gap-3 py-12 text-center">
-            <div className="h-12 w-12 animate-spin rounded-full border-4 border-ink-200 border-t-accent" />
+          <div
+            role="status"
+            className="mt-6 flex animate-fade-in flex-col items-center gap-3 py-12 text-center"
+          >
+            <div className="h-12 w-12 rounded-full border-4 border-ink-200 border-t-accent motion-safe:animate-spin" />
             <p className="text-sm text-ink-700">
               Claude está evaluando el protocolo contra los 100 ítems del checklist normativo…
             </p>
@@ -365,13 +181,18 @@ export function Revisar(props: Props) {
           </div>
         )}
 
-        {preMostrado && <PreDictamenContenido pre={preMostrado} />}
+        {preMostrado && (
+          // La llave hace que el análisis recién generado entre con suavidad.
+          <div key={preMostrado.id} className="animate-fade-in">
+            <PreDictamenContenido pre={preMostrado} />
+          </div>
+        )}
       </section>
 
       <FormularioVoto
         protocoloId={props.protocoloId}
-        estadoProtocolo={props.protocolo.estado}
-        recomendacionComite={props.protocolo.recomendacion_comite ?? null}
+        estadoProtocolo={props.estadoProtocolo}
+        recomendacionComite={props.recomendacionComite}
         puedeEmitirDictamen={props.puedeEmitirDictamen}
         preDictamen={props.preInforme?.contenido ?? null}
         conflictoInteres={props.conflictoInteres}
@@ -380,7 +201,7 @@ export function Revisar(props: Props) {
         progresoVotacion={props.progresoVotacion}
         verificacion={props.verificacion}
       />
-    </div>
+    </>
   );
 }
 
@@ -398,6 +219,7 @@ function PreDictamenContenido({ pre }: { pre: PreInforme }) {
         <Kpi label="No cumple" valor={pre.items_no_cumple} tono="bad" />
         <Kpi label="No aplica" valor={pre.items_no_aplica} tono="ink" />
       </dl>
+      <BarraCumplimiento pre={pre} />
 
       {pre.observaciones_criticas.length > 0 && (
         <div className="mt-6 rounded-md border border-bad/30 bg-bad-soft px-4 py-3">
@@ -441,22 +263,31 @@ function BloqueCard({
   bloque: BloqueEvaluado;
 }) {
   const tono = colorPorResultado(bloque.resultado);
-  const icono = iconoPorResultado(bloque.resultado);
+  const Icono = iconoPorResultado(bloque.resultado);
   return (
-    <details className={`rounded-md border ${tono.borde} ${tono.fondo}`}>
-      <summary className="flex cursor-pointer items-center justify-between px-4 py-3 text-sm">
+    <details className={`group rounded-md border ${tono.borde} ${tono.fondo}`}>
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm hover:bg-white/60 [&::-webkit-details-marker]:hidden">
         <span className="flex items-center gap-2">
-          <span className={`text-lg ${tono.texto}`}>{icono}</span>
+          <Icono aria-hidden size={16} className={`shrink-0 ${tono.texto}`} />
           <strong>{ETIQUETAS_CATEGORIA[categoria]}</strong>
-          <span className={`text-xs ${tono.texto}`}>· {bloque.resultado}</span>
-        </span>
-        {bloque.items_evaluados && bloque.items_evaluados.length > 0 && (
-          <span className="text-xs text-ink-500">
-            {bloque.items_evaluados.length} ítem
-            {bloque.items_evaluados.length === 1 ? "" : "s"} detallado
-            {bloque.items_evaluados.length === 1 ? "" : "s"}
+          <span className={`text-xs ${tono.texto}`}>
+            · {ETIQUETA_RESULTADO[bloque.resultado] ?? bloque.resultado}
           </span>
-        )}
+        </span>
+        <span className="flex items-center gap-3">
+          {bloque.items_evaluados && bloque.items_evaluados.length > 0 && (
+            <span className="text-xs text-ink-500">
+              {bloque.items_evaluados.length} ítem
+              {bloque.items_evaluados.length === 1 ? "" : "s"} detallado
+              {bloque.items_evaluados.length === 1 ? "" : "s"}
+            </span>
+          )}
+          <ChevronDown
+            aria-hidden
+            size={16}
+            className="shrink-0 text-ink-400 transition-transform duration-200 ease-suave group-open:rotate-180"
+          />
+        </span>
       </summary>
       <div className="border-t border-ink-150 bg-white px-4 py-3 text-sm">
         <p className="mb-3 leading-relaxed text-ink-800">{bloque.justificacion}</p>
@@ -468,7 +299,7 @@ function BloqueCard({
           </ul>
         ) : (
           <p className="text-xs italic text-ink-500">
-            Detalle por ítem disponible bajo demanda (función de sesión 8b).
+            Este bloque no incluye detalle por ítem.
           </p>
         )}
       </div>
@@ -478,10 +309,10 @@ function BloqueCard({
 
 function ItemRow({ item }: { item: ItemEvaluado }) {
   const tono = colorPorResultado(item.resultado);
-  const icono = iconoPorResultado(item.resultado);
+  const Icono = iconoPorResultado(item.resultado);
   return (
     <li className="flex gap-2 text-xs">
-      <span className={`shrink-0 ${tono.texto}`}>{icono}</span>
+      <Icono aria-hidden size={13} className={`mt-0.5 shrink-0 ${tono.texto}`} />
       <div className="flex-1">
         <span className="font-mono text-ink-500">{item.id}</span>{" "}
         <span className="text-ink-800">{item.observacion}</span>
@@ -490,15 +321,6 @@ function ItemRow({ item }: { item: ItemEvaluado }) {
         )}
       </div>
     </li>
-  );
-}
-
-function DatoCampo({ label, valor }: { label: string; valor: string | number | null }) {
-  return (
-    <div>
-      <dt className="text-eyebrow text-ink-500">{label}</dt>
-      <dd className="mt-1 text-sm text-ink-900">{valor ?? "—"}</dd>
-    </div>
   );
 }
 
@@ -542,15 +364,51 @@ function colorPorResultado(r: string): {
   }
 }
 
-function iconoPorResultado(r: string): string {
+function iconoPorResultado(r: string): LucideIcon {
   switch (r) {
     case "cumple":
-      return "✓";
+      return Check;
     case "parcial":
-      return "⚠";
+      return AlertTriangle;
     case "no_cumple":
-      return "✗";
+      return X;
     default:
-      return "⊘";
+      return CircleSlash;
   }
+}
+
+const ETIQUETA_RESULTADO: Record<string, string> = {
+  cumple: "Cumple",
+  parcial: "Parcial",
+  no_cumple: "No cumple",
+  no_aplica: "No aplica",
+};
+
+/** Proporción de bloques por veredicto, de un vistazo. */
+function BarraCumplimiento({ pre }: { pre: PreInforme }) {
+  const total = pre.total_items_evaluados;
+  if (!total) return null;
+  const tramos = [
+    { n: pre.items_cumple, color: "bg-good", nombre: "cumple" },
+    { n: pre.items_parcial, color: "bg-warn", nombre: "parcial" },
+    { n: pre.items_no_cumple, color: "bg-bad", nombre: "no cumple" },
+    { n: pre.items_no_aplica, color: "bg-ink-300", nombre: "no aplica" },
+  ].filter((t) => t.n > 0);
+  return (
+    <div
+      className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-ink-150"
+      role="img"
+      aria-label={`De ${total} bloques: ${tramos.map((t) => `${t.n} ${t.nombre}`).join(", ")}.`}
+    >
+      <div className="flex h-full w-full origin-left animate-grow-x">
+        {tramos.map((t) => (
+          <span
+            key={t.nombre}
+            className={`h-full ${t.color}`}
+            style={{ width: `${(t.n / total) * 100}%` }}
+          />
+        ))}
+      </div>
+    </div>
+  );
 }

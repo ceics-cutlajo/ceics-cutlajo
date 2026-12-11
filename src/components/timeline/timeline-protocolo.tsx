@@ -142,10 +142,18 @@ function BarraEtapas({ etapas, rondaComite }: { etapas: Etapa[]; rondaComite: nu
           >
             <div className="flex w-full items-center">
               {/* Línea izquierda (oculta en primera) */}
-              <SegmentoLinea visible={idx > 0} estado={estadoDelSegmentoIzq(etapas, idx)} />
+              <SegmentoLinea
+                visible={idx > 0}
+                estado={estadoDelSegmentoIzq(etapas, idx)}
+                retraso={idx * 90 - 45}
+              />
               <CirculoEtapa etapa={etapa} rondaComite={rondaComite} />
               {/* Línea derecha (oculta en última) */}
-              <SegmentoLinea visible={!ultima} estado={estadoDelSegmentoDer(etapas, idx)} />
+              <SegmentoLinea
+                visible={!ultima}
+                estado={estadoDelSegmentoDer(etapas, idx)}
+                retraso={idx * 90}
+              />
             </div>
             <span
               className={`mt-2 text-center text-sm font-bold leading-tight ${
@@ -191,7 +199,7 @@ function CirculoEtapa({ etapa, rondaComite }: { etapa: Etapa; rondaComite: numbe
   if (etapa.estado === "actual") {
     return (
       <div className="relative">
-        <span className="absolute inset-0 -m-1 rounded-full bg-navy-500/20 animate-pulse" aria-hidden />
+        <span className="absolute inset-0 -m-1 rounded-full bg-navy-500/20 motion-safe:animate-pulse" aria-hidden />
         <div
           className={`${base} relative bg-navy-500 text-white shadow-sm`}
           title={`Etapa actual: ${etapa.nombre}${etapa.numero === 5 && rondaComite > 1 ? ` (ronda ${rondaComite})` : ""}`}
@@ -227,17 +235,25 @@ function CirculoEtapa({ etapa, rondaComite }: { etapa: Etapa; rondaComite: numbe
 function SegmentoLinea({
   visible,
   estado,
+  retraso = 0,
 }: {
   visible: boolean;
   estado: "completada" | "pendiente" | "no_aplica";
+  /** ms: los tramos completados se trazan uno tras otro, de izquierda a derecha. */
+  retraso?: number;
 }) {
   if (!visible) return <span className="flex-1" aria-hidden />;
-  const color =
-    estado === "completada"
-      ? "bg-navy-500"
-      : estado === "no_aplica"
-        ? "bg-ink-150"
-        : "bg-ink-200";
+  if (estado === "completada") {
+    return (
+      <span aria-hidden className="h-0.5 flex-1 bg-ink-200">
+        <span
+          className="block h-full origin-left animate-grow-x bg-navy-500"
+          style={{ animationDuration: "180ms", animationDelay: `${Math.max(0, retraso)}ms` }}
+        />
+      </span>
+    );
+  }
+  const color = estado === "no_aplica" ? "bg-ink-150" : "bg-ink-200";
   return <span aria-hidden className={`h-0.5 flex-1 ${color}`} />;
 }
 

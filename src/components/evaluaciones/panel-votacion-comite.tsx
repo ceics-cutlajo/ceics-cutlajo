@@ -82,8 +82,23 @@ export function PanelVotacionComite({
           {emitidos === 1 ? "voto emitido" : "votos emitidos"}
         </span>
       </div>
+      {totalVotantes > 0 && (
+        <div
+          className="barra mt-3"
+          role="progressbar"
+          aria-label="Avance de la votación"
+          aria-valuemin={0}
+          aria-valuemax={totalVotantes}
+          aria-valuenow={emitidos}
+        >
+          <div
+            className={emitidos === totalVotantes ? "bg-good" : "bg-navy-500"}
+            style={{ width: `${Math.round((emitidos / totalVotantes) * 100)}%` }}
+          />
+        </div>
+      )}
       {rotulo && (
-        <p className="mt-1 text-xs text-ink-500">
+        <p className="mt-2 text-xs text-ink-500">
           <span className="font-medium text-info">{rotulo}</span>
           {verificacionLigera
             ? " — cada integrante indica si las observaciones menores quedaron atendidas."
@@ -95,7 +110,7 @@ export function PanelVotacionComite({
           Aún no hay miembros del comité registrados.
         </p>
       ) : (
-        <ul className="mt-4 divide-y divide-ink-150">
+        <ul className="cascada mt-4 divide-y divide-ink-150">
           {votos.map((v) => {
             const e = etiquetaEstado(v, verificacionLigera);
             return (

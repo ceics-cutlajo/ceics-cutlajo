@@ -106,14 +106,19 @@ export default {
       // Movimiento sobrio institucional (docs/design.md §8.13): desplazamientos
       // ≤ 8 px, 150–300 ms, una sola curva. globals.css los anula cuando el
       // sistema pide reducir movimiento.
+      // Relleno `backwards` (no `both`): al terminar, el elemento queda sin
+      // `transform`. Un transform residual volvería al elemento el marco de
+      // referencia de sus hijos `position: fixed` (p. ej. un modal).
       transitionTimingFunction: {
         suave: "cubic-bezier(0.2, 0, 0, 1)",
       },
       animation: {
-        "fade-in": "fadeIn 200ms cubic-bezier(0.2, 0, 0, 1) both",
-        "fade-in-up": "fadeInUp 300ms cubic-bezier(0.2, 0, 0, 1) both",
-        "scale-in": "scaleIn 200ms cubic-bezier(0.2, 0, 0, 1) both",
-        "grow-x": "growX 600ms cubic-bezier(0.2, 0, 0, 1) both",
+        "fade-in": "fadeIn 200ms cubic-bezier(0.2, 0, 0, 1) backwards",
+        "fade-in-up": "fadeInUp 300ms cubic-bezier(0.2, 0, 0, 1) backwards",
+        "scale-in": "scaleIn 200ms cubic-bezier(0.2, 0, 0, 1) backwards",
+        "grow-x": "growX 600ms cubic-bezier(0.2, 0, 0, 1) backwards",
+        "grow-y": "growY 200ms cubic-bezier(0.2, 0, 0, 1) backwards",
+        despliegue: "despliegue 200ms cubic-bezier(0.2, 0, 0, 1) backwards",
         "toast-in": "toastIn 250ms cubic-bezier(0.2, 0, 0, 1) both",
         "toast-out": "toastOut 180ms ease-in both",
         resaltar: "resaltar 1800ms ease-out 1",
@@ -131,6 +136,15 @@ export default {
         growX: {
           "0%": { transform: "scaleX(0)" },
           "100%": { transform: "scaleX(1)" },
+        },
+        growY: {
+          "0%": { transform: "scaleY(0)" },
+          "100%": { transform: "scaleY(1)" },
+        },
+        // Contenido que se despliega (acordeones, detalles).
+        despliegue: {
+          "0%": { opacity: "0", transform: "translateY(-4px)" },
+          "100%": { opacity: "1", transform: "translateY(0)" },
         },
         toastIn: {
           "0%": { opacity: "0", transform: "translateY(8px)" },

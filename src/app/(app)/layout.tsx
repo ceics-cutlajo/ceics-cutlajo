@@ -25,7 +25,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         {/* Los avisos flotantes viven aquí para sobrevivir al refresco de
             datos y al cambio de página que sigue a cada acción. */}
         <ToastProvider>
-          <div className="mx-auto max-w-6xl px-8 py-10">{children}</div>
+          <div className="pagina mx-auto max-w-6xl px-8 py-10">{children}</div>
         </ToastProvider>
         {/* Hace que la pantalla muestre el resultado de cada acción sin
             recargar (ver el comentario del componente). */}

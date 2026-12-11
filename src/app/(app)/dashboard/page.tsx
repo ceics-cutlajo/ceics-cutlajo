@@ -87,7 +87,7 @@ export default async function DashboardPage({
         </Aviso>
       )}
 
-      <section className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
+      <section className="cascada grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
         <KpiCard
           label="Borradores"
           valor={borradores.length.toString()}
@@ -145,8 +145,8 @@ export default async function DashboardPage({
                     key={p.id}
                     className={
                       ESTADOS_ACCION_REQUERIDA.includes(p.estado)
-                        ? "bg-warn-soft/40 hover:bg-warn-soft/70"
-                        : "hover:bg-ink-50"
+                        ? "bg-warn-soft/40 transition-colors duration-150 hover:bg-warn-soft/70"
+                        : "transition-colors duration-150 hover:bg-ink-50"
                     }
                   >
                     <td className="px-4 py-3 font-mono text-xs text-ink-600">

@@ -46,7 +46,7 @@ export function PageHeader({
           {actions && <div className="shrink-0">{actions}</div>}
         </div>
       </div>
-      <div className={`h-1 w-full ${accent}`} />
+      <div className={`h-1 w-full origin-left animate-grow-x ${accent}`} />
     </header>
   );
 }

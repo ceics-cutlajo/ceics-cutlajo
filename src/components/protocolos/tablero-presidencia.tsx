@@ -8,6 +8,8 @@ import type {
 import { ETIQUETAS_ESTADO, type EstadoProtocolo } from "@/types/domain";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { SemaforoSometimiento } from "@/components/protocolos/SemaforoSometimiento";
+import { Aviso } from "@/components/ui/aviso";
+import { X } from "lucide-react";
 
 const FORMATO_FECHA: Intl.DateTimeFormatOptions = {
   day: "numeric",
@@ -105,13 +107,13 @@ export function TableroPresidencia({
       />
 
       {!puedeEmitir && (
-        <div className="rounded-md bg-info-soft px-4 py-3 text-sm text-info">
-          👁️ Tienes acceso de consulta a este tablero. La emisión de dictámenes
-          y actas corresponde a la Presidencia y la Secretaría.
-        </div>
+        <Aviso tono="info">
+          Tienes acceso de consulta a este tablero. La emisión de dictámenes y
+          actas corresponde a la Presidencia y la Secretaría.
+        </Aviso>
       )}
 
-      <section className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+      <section className="cascada grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
         <Kpi
           label={`Total ${ANIO_ACTUAL}`}
           valor={kpis.totalAno}
@@ -150,14 +152,14 @@ export function TableroPresidencia({
           <div className="flex items-center gap-2">
             <h2 className="text-display-2">Protocolos del año</h2>
             {filtroActivo && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent)]/10 px-2 py-0.5 text-xs font-medium text-[var(--accent)]">
+              <span className="inline-flex items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium text-[var(--accent)]">
                 {ETIQUETA_FILTRO[filtroActivo]}
                 <EnlaceFiltro
                   href="/presidencia"
-                  className="hover:underline"
+                  className="rounded-full p-0.5 transition-colors duration-150 hover:bg-accent/20"
                   aria-label="Quitar filtro"
                 >
-                  ✕
+                  <X aria-hidden size={12} />
                 </EnlaceFiltro>
               </span>
             )}
@@ -199,9 +201,14 @@ export function TableroPresidencia({
                   <th className="px-4 py-2"></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-ink-100 bg-white">
+              {/* La llave vuelve a montar las filas al cambiar de filtro: así
+                  el cambio se percibe (desvanecido) en vez de un corte seco. */}
+              <tbody
+                key={filtroActivo ?? "todos"}
+                className="animate-fade-in divide-y divide-ink-100 bg-white"
+              >
                 {protocolosFiltrados.map((p) => (
-                  <tr key={p.id} className="hover:bg-ink-50">
+                  <tr key={p.id} className="transition-colors duration-150 hover:bg-ink-50">
                     <td className="px-4 py-3 font-mono text-xs text-ink-600 whitespace-nowrap">
                       {p.clave ?? "—"}
                     </td>
@@ -257,12 +264,12 @@ export function TableroPresidencia({
       </section>
 
       {kpis.totalAno === 0 && (
-        <div className="rounded-md bg-info-soft px-4 py-3 text-sm text-info">
-          💡 Aún no se han sometido protocolos en {ANIO_ACTUAL}. Comparte la
-          liga <span className="font-mono">https://ceics-cutlajo.com</span> con
-          los investigadores del CUTLAJO para que registren sus cuentas y
-          empiecen a someter.
-        </div>
+        <Aviso tono="info">
+          Aún no se han sometido protocolos en {ANIO_ACTUAL}. Comparte la liga{" "}
+          <span className="font-mono">https://ceics-cutlajo.com</span> con los
+          investigadores del CUTLAJO para que registren sus cuentas y empiecen
+          a someter.
+        </Aviso>
       )}
     </div>
   );
@@ -285,11 +292,11 @@ function Kpi({
   return (
     <EnlaceFiltro
       href={href}
-      className={`card block p-5 transition hover:border-[var(--accent)]/40 hover:shadow-sm ${
+      className={`card block p-5 transition duration-150 ease-suave hover:border-accent/40 hover:shadow-sm active:scale-[0.98] ${
         activo
-          ? "border-[var(--accent)] ring-2 ring-[var(--accent)]/30"
+          ? "border-[var(--accent)] ring-2 ring-accent/30"
           : highlight
-            ? "border-[var(--accent)]/30 ring-1 ring-[var(--accent)]/20"
+            ? "border-accent/30 ring-1 ring-accent/20"
             : ""
       }`}
     >

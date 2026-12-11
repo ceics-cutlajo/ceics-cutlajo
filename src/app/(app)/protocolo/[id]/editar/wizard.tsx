@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { AlertTriangle, Check, Sparkles, X } from "lucide-react";
 import {
   ETIQUETAS_AREA,
   ETIQUETAS_TIPO_INV,
@@ -197,7 +198,10 @@ export function ProtocoloWizard({
       )}
 
       <div className="card p-8">
-        <div hidden={paso !== 1}>
+        {/* Cada paso entra con suavidad. Los pasos 1 y 2 permanecen montados
+            (conservan lo capturado); al dejar de estar ocultos, la animación
+            se reinicia sola. */}
+        <div hidden={paso !== 1} className="animate-fade-in-up">
           <PasoDatosBasicos
             protocolo={protocolo}
             camposIA={camposIA}
@@ -216,7 +220,7 @@ export function ProtocoloWizard({
           />
         </div>
 
-        <div hidden={paso !== 2}>
+        <div hidden={paso !== 2} className="animate-fade-in-up">
           <PasoDatosClinicos
             protocolo={protocolo}
             camposIA={camposIA}
@@ -236,6 +240,7 @@ export function ProtocoloWizard({
         </div>
 
         {paso === 3 && (
+          <div className="animate-fade-in-up">
           <PasoCoInvestigadores
             coInvestigadores={coInvestigadores}
             pending={pending}
@@ -263,9 +268,11 @@ export function ProtocoloWizard({
               });
             }}
           />
+          </div>
         )}
 
         {paso === 4 && (
+          <div className="animate-fade-in-up">
           <PasoDocumentos
             protocolo={protocolo}
             documentos={documentos}
@@ -309,9 +316,11 @@ export function ProtocoloWizard({
               });
             }}
           />
+          </div>
         )}
 
         {paso === 5 && (
+          <div className="animate-fade-in-up">
           <PasoRevisarEnviar
             protocolo={protocolo}
             coInvestigadores={coInvestigadores}
@@ -348,6 +357,7 @@ export function ProtocoloWizard({
             }}
             onIr={(p) => setPaso(p)}
           />
+          </div>
         )}
       </div>
 
@@ -370,17 +380,18 @@ function Stepper({ paso, onClick }: { paso: Paso; onClick: (p: Paso) => void }) 
           <li key={p.num}>
             <button
               onClick={() => onClick(p.num)}
-              className={`w-full rounded-md border px-2 py-3 text-left transition ${
+              aria-current={activo ? "step" : undefined}
+              className={`w-full rounded-md border px-2 py-3 text-left transition duration-200 ease-suave active:scale-[0.98] ${
                 activo
                   ? "border-accent bg-white shadow-sm"
                   : completo
-                    ? "border-good/40 bg-good-soft"
-                    : "border-ink-200 bg-white"
+                    ? "border-good/40 bg-good-soft hover:border-good/70"
+                    : "border-ink-200 bg-white hover:border-ink-300"
               }`}
             >
               <div className="flex items-center gap-2">
                 <span
-                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition-colors duration-200 ease-suave ${
                     activo
                       ? "bg-accent text-white"
                       : completo
@@ -388,7 +399,7 @@ function Stepper({ paso, onClick }: { paso: Paso; onClick: (p: Paso) => void }) 
                         : "bg-ink-100 text-ink-500"
                   }`}
                 >
-                  {completo ? "✓" : p.num}
+                  {completo ? <Check aria-label="Completado" size={12} strokeWidth={3} /> : p.num}
                 </span>
                 <span
                   className={`text-xs font-medium ${
@@ -491,17 +502,18 @@ function BotonEliminarBorrador({ protocoloId }: { protocoloId: string }) {
 function BadgeIA({ campo }: { campo: CampoExtraido | undefined }) {
   if (!campo) return null;
   const config = {
-    alta: { color: "bg-[var(--accent)]/10 text-[var(--accent)]", emoji: "✨", label: "IA" },
-    media: { color: "bg-warn-soft text-warn", emoji: "⚠", label: "IA · revisar" },
-    baja: { color: "bg-bad-soft text-bad", emoji: "⚠", label: "IA · poca confianza" },
+    alta: { color: "bg-accent/10 text-[var(--accent)]", Icono: Sparkles, label: "IA" },
+    media: { color: "bg-warn-soft text-warn", Icono: AlertTriangle, label: "IA · revisar" },
+    baja: { color: "bg-bad-soft text-bad", Icono: AlertTriangle, label: "IA · poca confianza" },
   }[campo.confianza];
+  const Icono = config.Icono;
 
   return (
     <span
       title={campo.fuente ? `Extraído de: "${campo.fuente.slice(0, 200)}"` : "Extraído por IA"}
       className={`ml-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${config.color}`}
     >
-      {config.emoji} {config.label}
+      <Icono aria-hidden size={11} /> {config.label}
     </span>
   );
 }
@@ -679,7 +691,7 @@ function PasoDatosBasicos({
               key={nivel}
               className={`flex cursor-pointer items-start gap-3 rounded-md border p-3 ${
                 form.clasificacion_riesgo === nivel
-                  ? "border-[var(--accent)] bg-[var(--accent)]/5"
+                  ? "border-[var(--accent)] bg-accent/5"
                   : "border-ink-200"
               }`}
             >
@@ -1468,7 +1480,7 @@ function DocumentoRowComp({
                     : "bg-ink-100 text-ink-400"
               }`}
             >
-              {subido ? "✓" : "·"}
+              {subido ? <Check aria-label="Cargado" size={12} strokeWidth={3} /> : "·"}
             </span>
             <div className="text-sm font-medium text-ink-900">
               {ETIQUETAS_DOCUMENTO[tipo]}
@@ -1739,7 +1751,11 @@ function PasoRevisarEnviar({
             const ok = subidos.has(tipo);
             return (
               <li key={tipo} className="flex items-center gap-2 py-1">
-                <span className={ok ? "text-good" : "text-bad"}>{ok ? "✓" : "✗"}</span>
+                {ok ? (
+                  <Check aria-label="Cargado" size={14} className="shrink-0 text-good" />
+                ) : (
+                  <X aria-label="Falta" size={14} className="shrink-0 text-bad" />
+                )}
                 <span className={ok ? "text-ink-700" : "text-bad"}>
                   {ETIQUETAS_DOCUMENTO[tipo]}
                 </span>

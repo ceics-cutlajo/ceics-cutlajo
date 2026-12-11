@@ -48,12 +48,21 @@ h4 {
   color: theme("colors.ink.900");
 }
 
+/* Foco de teclado uniforme: anillo azul marino en todo lo interactivo.
+   `:where` no suma especificidad: los componentes con anillo propio (.btn,
+   .input-field) conservan el suyo. */
+:where(a, button, summary, select, [role="button"], [tabindex]):focus-visible {
+  outline: 2px solid theme("colors.navy.500");
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
 /* ============================================================
    Componentes utilitarios
    ============================================================ */
 @layer components {
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none;
+    @apply inline-flex items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition duration-150 ease-suave focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none;
   }
   .btn-primary {
     @apply btn bg-[var(--accent)] text-white hover:bg-[var(--accent-deep)] focus-visible:ring-[var(--accent)];
@@ -72,6 +81,60 @@ h4 {
   /* Tarjeta plana: borde 1px, sin sombra (design.md §5.2) */
   .card {
     @apply rounded-md bg-white border border-ink-150;
+  }
+
+  /* Entrada de página: las secciones de la pantalla que llega aparecen con un
+     desvanecido y un ascenso de 6 px, escalonadas (40 ms, tope de 8). Ocurre
+     al llegar a la pantalla, no al refrescar sus datos.
+     `.cascada` aplica lo mismo a los hijos de cualquier contenedor (listas).
+     `:where()` deja la regla sin peso: cualquier animación propia de una
+     sección (p. ej. el resaltado de "Tu voto registrado") prevalece. */
+  :where(.pagina > :not(.esqueleto)) > *,
+  .cascada > * {
+    @apply animate-fade-in-up;
+  }
+  :where(.pagina > :not(.esqueleto)) > *:nth-child(2),
+  .cascada > *:nth-child(2) { animation-delay: 40ms; }
+  :where(.pagina > :not(.esqueleto)) > *:nth-child(3),
+  .cascada > *:nth-child(3) { animation-delay: 80ms; }
+  :where(.pagina > :not(.esqueleto)) > *:nth-child(4),
+  .cascada > *:nth-child(4) { animation-delay: 120ms; }
+  :where(.pagina > :not(.esqueleto)) > *:nth-child(5),
+  .cascada > *:nth-child(5) { animation-delay: 160ms; }
+  :where(.pagina > :not(.esqueleto)) > *:nth-child(6),
+  .cascada > *:nth-child(6) { animation-delay: 200ms; }
+  :where(.pagina > :not(.esqueleto)) > *:nth-child(7),
+  .cascada > *:nth-child(7) { animation-delay: 240ms; }
+  :where(.pagina > :not(.esqueleto)) > *:nth-child(n + 8),
+  .cascada > *:nth-child(n + 8) { animation-delay: 280ms; }
+
+  /* Una sección que ya escalona a sus hijos no se mueve además como bloque. */
+  :where(.pagina > :not(.esqueleto)) > .cascada {
+    animation: none;
+  }
+
+  /* El esqueleto de carga espera un instante: si la página responde rápido,
+     nunca llega a verse (evita el parpadeo). */
+  .pagina > .esqueleto {
+    @apply animate-fade-in;
+    animation-delay: 120ms;
+  }
+
+  /* Barra de avance: riel + relleno que crece desde la izquierda. */
+  .barra {
+    @apply h-1.5 w-full overflow-hidden rounded-full bg-ink-150;
+  }
+  .barra > * {
+    @apply h-full origin-left animate-grow-x rounded-full transition-[width] duration-300 ease-suave;
+  }
+
+  /* Acordeones nativos: el contenido se despliega con suavidad y el
+     indicador gira. */
+  details[open] > :not(summary) {
+    @apply animate-despliegue;
+  }
+  details > summary {
+    @apply transition-colors duration-150;
   }
 }
 

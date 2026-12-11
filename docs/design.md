@@ -17,7 +17,7 @@ Documento reutilizable para proyectos digitales de la división de salud Univers
 - Reglas finas de 1px como divisores; bordes de 1px en lugar de sombras.
 - Radios de borde pequeños (4–8px máximo). Esquinas casi rectas.
 - Jerarquía por tamaño, peso y espacio — no por color ni ornamento.
-- Transiciones discretas (150–200ms, opacidad/color). La interfaz responde, no actúa.
+- Movimiento sobrio (regla en §8.13): transiciones de 150–300 ms con una sola curva de suavizado; lo que entra a pantalla aparece con un desvanecido y un desplazamiento de máximo 8 px. La interfaz responde y orienta, no actúa.
 
 **No:**
 - Gradientes (animados o estáticos) como decoración.
@@ -231,7 +231,7 @@ Distinguibles entre sí; acompañar siempre con etiqueta o icono (no solo color)
 10. **No mayúsculas en texto corrido** — solo eyebrows y barras de título.
 11. **No cebra de colores en tablas** ni bordes verticales.
 12. **No iconografía decorativa, emojis en UI ni ilustraciones genéricas.**
-13. **No animaciones llamativas** — solo transiciones 150–200ms de color/opacidad.
+13. **No animaciones llamativas.** Solo movimiento sobrio: duraciones de 150–300 ms (hasta 600 ms en barras de avance), una sola curva (`cubic-bezier(0.2, 0, 0, 1)`), desplazamientos ≤ 8 px, escalas mínimas (0.97–1) y entradas escalonadas de 40 ms con tope de 8 elementos. Sin rebotes, giros decorativos, parpadeos, paralaje ni degradados animados; nada se mueve en bucle salvo los indicadores de carga. Todo movimiento se anula cuando el sistema pide «reducir movimiento» (`prefers-reduced-motion`). Utilidades: `animate-fade-in`, `animate-fade-in-up`, `animate-scale-in`, `animate-grow-x`, `animate-despliegue` (`tailwind.config.ts`) y `.pagina`, `.cascada`, `.barra` (`globals.css`).
 14. **No bordes >1px**, salvo barras de acento (2–3px) y la regla bajo títulos.
 
 ---

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
   CalendarPlus,
   ChevronLeft,
@@ -146,7 +146,7 @@ export function CalendarioReuniones({
         {puedeEditar && (
           <button
             onClick={() => setModal({ modo: "nueva", fecha: hoy })}
-            className="inline-flex items-center gap-2 rounded-md bg-[var(--accent)] px-3 py-2 text-sm font-medium text-white hover:bg-[var(--accent-deep)]"
+            className="inline-flex items-center gap-2 rounded-md bg-[var(--accent)] px-3 py-2 text-sm font-medium text-white transition duration-150 ease-suave hover:bg-[var(--accent-deep)] active:scale-[0.98]"
           >
             <CalendarPlus size={16} />
             Nueva sesión
@@ -201,7 +201,7 @@ export function CalendarioReuniones({
                         className={`block truncate rounded px-1.5 py-0.5 text-[11px] leading-tight ${
                           pasada
                             ? "bg-ink-100 text-ink-500"
-                            : "bg-[var(--accent)]/12 text-[var(--accent-deep)]"
+                            : "bg-accent/10 text-[var(--accent-deep)]"
                         } ${activa ? "ring-1 ring-[var(--accent)]" : ""}`}
                         title={s.titulo}
                       >
@@ -218,7 +218,7 @@ export function CalendarioReuniones({
 
       <p className="flex flex-wrap gap-4 text-xs text-ink-500">
         <span className="inline-flex items-center gap-1.5">
-          <span className="inline-block h-3 w-3 rounded bg-[var(--accent)]/30" /> Próxima
+          <span className="inline-block h-3 w-3 rounded bg-accent/30" /> Próxima
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="inline-block h-3 w-3 rounded bg-ink-200" /> Previa
@@ -466,10 +466,37 @@ function ModalSesion({
   const input =
     "w-full rounded-md border border-ink-200 bg-white px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]";
 
+  // Diálogo: Esc lo cierra (salvo mientras guarda) y el foco entra al abrir.
+  const cajaRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    cajaRef.current?.querySelector<HTMLInputElement>("input")?.focus();
+  }, []);
+  useEffect(() => {
+    function alTeclear(e: KeyboardEvent) {
+      if (e.key === "Escape" && !pending) onCerrar();
+    }
+    document.addEventListener("keydown", alTeclear);
+    return () => document.removeEventListener("keydown", alTeclear);
+  }, [pending, onCerrar]);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 sm:p-8">
-      <div className="my-auto w-full max-w-lg rounded-lg bg-white p-6 shadow-xl">
-        <h3 className="text-display-2">
+    // `!mt-0`: el contenedor separa a sus hijos con margen (space-y); sin
+    // anularlo, el fondo quedaba 24 px por debajo del borde de la ventana.
+    <div
+      className="fixed inset-0 z-50 !mt-0 flex animate-fade-in items-start justify-center overflow-y-auto bg-black/40 p-4 sm:p-8"
+      onMouseDown={(e) => {
+        // Clic en el fondo (no dentro del diálogo) cierra.
+        if (e.target === e.currentTarget && !pending) onCerrar();
+      }}
+    >
+      <div
+        ref={cajaRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="titulo-dialogo-sesion"
+        className="my-auto w-full max-w-lg animate-scale-in rounded-lg bg-white p-6 shadow-xl"
+      >
+        <h3 id="titulo-dialogo-sesion" className="text-display-2">
           {modo === "editar" ? "Editar sesión" : "Programar sesión"}
         </h3>
         <div className="mt-4 space-y-4">

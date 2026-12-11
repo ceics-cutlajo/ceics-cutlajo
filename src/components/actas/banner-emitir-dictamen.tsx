@@ -28,7 +28,7 @@ export function BannerEmitirDictamen({
       className={
         esDelegacion
           ? "card border border-brand-wine/40 bg-brand-wine/5 p-6"
-          : "card border border-[var(--accent)]/40 bg-[var(--accent)]/5 p-6"
+          : "card border border-accent/40 bg-accent/5 p-6"
       }
     >
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">

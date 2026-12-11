@@ -16,6 +16,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { obtenerActaPorProtocolo } from "@/lib/actas/queries";
 import { CardActa } from "@/components/actas/card-acta";
 import { resumenVotacionProtocolo } from "@/lib/evaluaciones/transparencia";
+import { listarMiembrosElegiblesComite } from "@/lib/evaluaciones/queries";
 import { PanelVotacionComite } from "@/components/evaluaciones/panel-votacion-comite";
 import { BotonEnviarCorrecciones } from "@/components/protocolos/boton-enviar-correcciones";
 import { PanelCorreccionesMenores } from "@/components/protocolos/panel-correcciones-menores";
@@ -63,7 +64,9 @@ export default async function VerProtocoloPage({
   // "versión corregida" en la lista de documentos) y contexto de esa ronda:
   // observaciones del acta que la originó y respuestas del investigador.
   const rondaVersionNueva = rondaEnPreparacion(protocolo.estado, rondaActual);
-  const [versionMaxPreInforme, ipUsuario, acta, contextoRonda] = await Promise.all([
+  // El padrón del comité se pide aquí, junto con lo demás, para que el resumen
+  // de la votación (más abajo) no tenga que esperarlo por separado.
+  const [versionMaxPreInforme, ipUsuario, acta, contextoRonda, miembrosComite] = await Promise.all([
     obtenerVersionMaxPreInforme(id),
     admin
       .from("usuarios")
@@ -72,6 +75,7 @@ export default async function VerProtocoloPage({
       .single(),
     obtenerActaPorProtocolo(id),
     rondaVersionNueva > 1 ? obtenerContextoRonda(id, rondaVersionNueva) : null,
+    listarMiembrosElegiblesComite(),
   ]);
   const enCorreccion = estaEnCorreccion(protocolo.estado);
   // Con la migración 028 el investigador responde cada observación antes de
@@ -126,7 +130,7 @@ export default async function VerProtocoloPage({
   const actaEsDeRondaPrevia = !!acta && acta.ronda < rondaActual;
   // Votación del comité sobre este protocolo (transparencia).
   const rondasMostradas = new Map<string, number>();
-  const votosComite = await resumenVotacionProtocolo(id, undefined, {
+  const votosComite = await resumenVotacionProtocolo(id, miembrosComite, {
     id, ronda_actual: protocolo.ronda_actual ?? 1, estado: protocolo.estado,
     emailsConflicto: [ipUsuario.data?.email, ...coInvestigadores.map(c => c.email)].filter((v): v is string => !!v),
   }, rondasMostradas);

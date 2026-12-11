@@ -127,7 +127,7 @@ export default async function ProtocolosEnEvaluacionPage() {
                 {textos.vacio}
               </div>
             ) : (
-              <ul className="divide-y divide-ink-100">
+              <ul className="cascada divide-y divide-ink-100">
                 {filas.map((p) => (
                   <ProtocoloRow
                     key={p.id}
@@ -180,7 +180,7 @@ function ProtocoloRow({
     <li>
       <Link
         href={`/comite/protocolo/${p.id}`}
-        className="flex items-start gap-4 px-6 py-4 hover:bg-ink-50"
+        className="group flex items-start gap-4 px-6 py-4 transition-colors duration-150 ease-suave hover:bg-ink-50"
       >
         <div className="flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -224,7 +224,9 @@ function ProtocoloRow({
             </div>
           )}
         </div>
-        <span className="shrink-0 text-xs font-medium text-accent">{accion}</span>
+        <span className="shrink-0 text-xs font-medium text-accent transition-transform duration-150 ease-suave group-hover:translate-x-0.5">
+          {accion}
+        </span>
       </Link>
     </li>
   );

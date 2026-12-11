@@ -18,7 +18,7 @@ export default function ComiteIntegrantesPage() {
         description="Comité de Ética en Investigación en Ciencias de la Salud de la División de Salud, Centro Universitario de Tlajomulco (UdeG). Conoce la trayectoria de quienes evalúan los protocolos."
       />
 
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+      <div className="cascada grid grid-cols-1 gap-5 sm:grid-cols-2">
         {INTEGRANTES_COMITE.map((m) => (
           <TarjetaIntegrante key={m.nombre} integrante={m} />
         ))}

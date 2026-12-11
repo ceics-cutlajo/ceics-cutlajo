@@ -89,13 +89,23 @@ export function Sidebar({
                 key={item.href}
                 href={item.href}
                 aria-current={active ? "page" : undefined}
-                className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
+                className={`group relative flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors duration-150 ease-suave ${
                   active
                     ? "bg-side-active text-white"
                     : "text-side-fg/80 hover:bg-side-hover hover:text-white"
                 }`}
               >
-                <Icon size={16} />
+                {/* Franja de la sección activa (design.md §5.7). */}
+                <span
+                  aria-hidden="true"
+                  className={`absolute inset-y-1.5 left-0 w-[3px] origin-center rounded-full bg-brand-brick transition-transform duration-200 ease-suave ${
+                    active ? "scale-y-100" : "scale-y-0"
+                  }`}
+                />
+                <Icon
+                  size={16}
+                  className="shrink-0 transition-transform duration-150 ease-suave group-hover:translate-x-0.5"
+                />
                 <span>{item.label}</span>
                 <NavigationStatus />
                 {item.count != null && (
@@ -126,7 +136,7 @@ export function Sidebar({
           <form action={logoutAction}>
             <button
               type="submit"
-              className="rounded-md p-1.5 text-side-muted hover:bg-side-hover hover:text-white"
+              className="rounded-md p-1.5 text-side-muted transition-colors duration-150 hover:bg-side-hover hover:text-white"
               title="Cerrar sesión"
             >
               <LogOut size={14} />

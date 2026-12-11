@@ -172,7 +172,7 @@ export function FormularioDictamen({
                 key={opt}
                 className={`flex cursor-pointer items-start gap-3 rounded-md border px-3 py-2 transition ${
                   resolucion === opt
-                    ? "border-[var(--accent)] bg-[var(--accent)]/5"
+                    ? "border-[var(--accent)] bg-accent/5"
                     : "border-ink-200 bg-bg-1 hover:border-ink-300"
                 }`}
               >
@@ -271,7 +271,7 @@ export function FormularioDictamen({
           Una observación por línea. Cada una debe tener al menos 10 caracteres.
         </p>
 
-        <div className="mt-3 rounded-md border border-[var(--accent)]/30 bg-[var(--accent)]/5 p-3">
+        <div className="mt-3 rounded-md border border-accent/30 bg-accent/5 p-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs leading-relaxed text-ink-600">
               La IA puede redactar un borrador sintetizando los comentarios

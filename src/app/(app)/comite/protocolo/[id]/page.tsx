@@ -29,6 +29,7 @@ import {
   obtenerMarcasEvaluacion,
 } from "@/lib/reevaluacion/queries";
 import type { VerificacionRonda } from "./verificacion";
+import { ExpedienteProtocolo } from "./expediente";
 
 export const dynamic = "force-dynamic";
 
@@ -371,13 +372,24 @@ export default async function ComiteProtocoloPage({
           </ol>
         </section>
       )}
-      <Revisar
-        protocoloId={id}
+      {conflictoInteres && !evaluacionPrevia && (
+        <Aviso tono="error" titulo="Conflicto de interés">
+          Eres el Investigador Principal de este protocolo. Debes confirmar tu
+          abstención por conflicto de interés al final de esta página.
+        </Aviso>
+      )}
+      <ExpedienteProtocolo
         protocolo={datos.protocolo}
         coInvestigadores={datos.coInvestigadores}
         documentos={documentosConUrl}
         documentosHistorial={historialConUrl}
         ipNombre={ipNombre}
+        rondaActual={rondaActualProt}
+      />
+      <Revisar
+        protocoloId={id}
+        estadoProtocolo={datos.protocolo.estado}
+        recomendacionComite={datos.protocolo.recomendacion_comite ?? null}
         conflictoInteres={conflictoInteres}
         esPresidente={esPresidente}
         puedeEmitirDictamen={modoBanner !== null}

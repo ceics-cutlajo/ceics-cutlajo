@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
+import { FileText, PencilLine, Sparkles, Upload } from "lucide-react";
 import {
   crearProtocoloConIAAction,
   crearYEditarProtocoloAction,
@@ -65,11 +66,11 @@ export function NuevoProtocoloForm() {
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
         <button
           onClick={() => setPath("ia")}
-          className="card group cursor-pointer p-6 text-left transition hover:border-[var(--accent)] hover:shadow-md"
+          className="card group cursor-pointer p-6 text-left transition duration-150 ease-suave hover:border-[var(--accent)] hover:shadow-md active:scale-[0.99]"
         >
           <div className="flex items-start gap-4">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--accent)]/10 text-xl">
-              ✨
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent/10 text-accent">
+              <Sparkles aria-hidden size={20} />
             </div>
             <div>
               <h2 className="text-display-2">Subir mi protocolo en Word/PDF</h2>
@@ -86,11 +87,11 @@ export function NuevoProtocoloForm() {
 
         <button
           onClick={() => setPath("manual")}
-          className="card group cursor-pointer p-6 text-left transition hover:border-ink-400 hover:shadow-md"
+          className="card group cursor-pointer p-6 text-left transition duration-150 ease-suave hover:border-ink-400 hover:shadow-md active:scale-[0.99]"
         >
           <div className="flex items-start gap-4">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-ink-100 text-xl">
-              📝
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-ink-100 text-ink-600">
+              <PencilLine aria-hidden size={20} />
             </div>
             <div>
               <h2 className="text-display-2">Llenar desde cero</h2>
@@ -112,8 +113,8 @@ export function NuevoProtocoloForm() {
     return (
       <div className="card p-6">
         <div className="flex items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-ink-100 text-xl">
-            📝
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-ink-100 text-ink-600">
+            <PencilLine aria-hidden size={20} />
           </div>
           <div className="flex-1">
             <h2 className="text-display-2">Llenar desde cero</h2>
@@ -139,8 +140,8 @@ export function NuevoProtocoloForm() {
   return (
     <div className="card p-6">
       <div className="flex items-start gap-3">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--accent)]/10 text-xl">
-          ✨
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent/10 text-accent">
+          <Sparkles aria-hidden size={20} />
         </div>
         <div className="flex-1">
           <h2 className="text-display-2">Subir mi protocolo</h2>
@@ -172,15 +173,25 @@ export function NuevoProtocoloForm() {
           setDragActive(false);
           seleccionarArchivo(e.dataTransfer.files?.[0]);
         }}
-        className={`mt-6 flex cursor-pointer flex-col items-center gap-2 rounded-md border-2 border-dashed p-8 text-center transition ${
+        className={`mt-6 flex cursor-pointer flex-col items-center gap-2 rounded-md border-2 border-dashed p-8 text-center transition duration-200 ease-suave ${
           dragActive
-            ? "border-[var(--accent)] bg-[var(--accent)]/10"
+            ? "border-[var(--accent)] bg-accent/10"
             : file
               ? "border-good/40 bg-good-soft/30"
-              : "border-ink-300 bg-ink-50 hover:border-[var(--accent)] hover:bg-[var(--accent)]/5"
+              : "border-ink-300 bg-ink-50 hover:border-[var(--accent)] hover:bg-accent/5"
         }`}
       >
-        <span className="text-3xl">{file ? "📄" : "⬆️"}</span>
+        {file ? (
+          <FileText aria-hidden size={30} className="text-good" />
+        ) : (
+          <Upload
+            aria-hidden
+            size={30}
+            className={`transition-transform duration-200 ease-suave ${
+              dragActive ? "-translate-y-1 text-accent" : "text-ink-400"
+            }`}
+          />
+        )}
         {file ? (
           <>
             <span className="text-sm font-medium text-ink-900">{file.name}</span>
@@ -213,7 +224,7 @@ export function NuevoProtocoloForm() {
       )}
 
       <div className="mt-4 rounded-md bg-info-soft px-4 py-3 text-xs text-info">
-        💡 La IA tarda 30-60 segundos en procesar tu protocolo. Puedes esperar en la pantalla
+        La IA tarda 30-60 segundos en procesar tu protocolo. Puedes esperar en la pantalla
         siguiente o cerrar y volver — el wizard te aparecerá pre-llenado en tu dashboard cuando
         termine.
       </div>

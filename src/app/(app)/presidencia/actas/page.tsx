@@ -35,7 +35,7 @@ export default async function PresidenciaActasPage() {
         description="Histórico de actas de dictamen emitidas por el CEICS. Incluye semáforo de vigencia y acceso al folio público de verificación."
       />
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="cascada grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="card p-4">
           <p className="text-eyebrow text-ink-500">Total</p>
           <p className="mt-1 text-display-2">{actas.length}</p>
