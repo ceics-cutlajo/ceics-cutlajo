@@ -1,3 +1,4 @@
+import { Documentos } from "../_ui/documentos";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { FileText } from "lucide-react";
@@ -92,15 +93,7 @@ export default async function MisCapitulosPage() {
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-2">
                 {acta && (
-                  <a
-                    href={`${RUTA_LIBRO}/archivo/acta/${acta.id}`}
-                    target="_blank"
-                    rel="noopener"
-                    className="btn-secondary"
-                  >
-                    <FileText aria-hidden="true" size={16} />
-                    Acta {acta.folio}
-                  </a>
+                  <Documentos id={acta.id} folio={acta.folio} editorial={acta.editorial} compacto />
                 )}
                 <Link
                   href={`${RUTA_LIBRO}/capitulo/${capitulo.id}`}

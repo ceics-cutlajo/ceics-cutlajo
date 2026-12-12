@@ -298,7 +298,7 @@ export function violaCheckLibro(tabla, fila, fixture) {
       if (!["borrador", "emitida"].includes(fila.estado)) return "libro_revisiones_estado_check";
       if (
         fila.dictamen != null &&
-        !["aprobado", "aprobado_obs_menores", "aprobado_obs_mayores", "conforme", "persisten_observaciones"].includes(fila.dictamen)
+        !["aprobado", "aprobado_obs_menores", "aprobado_obs_mayores", "no_publicable", "conforme", "persisten_observaciones"].includes(fila.dictamen)
       )
         return "libro_revisiones_dictamen_check";
       if (!existe("libro_asignaciones", fila.asignacion_id)) return "fk asignacion_id";

@@ -14,6 +14,7 @@ import { BUCKET_LIBRO, NUMERO_CAPITULO_PRUEBA, LIMITE_PDF_CAPITULO_BYTES } from 
 import { RUTA_LIBRO } from "./rutas";
 import {
   normalizarCorreo,
+  normalizarBorrador,
   parsearAsignaciones,
   type ErrorAsignacion,
 } from "./reglas";
@@ -421,7 +422,7 @@ export async function eliminarCapituloAction(input: {
       .limit(1),
     admin
       .from("libro_actas")
-      .select("storage_path")
+      .select("storage_path, datos")
       .eq("capitulo_id", input.capituloId),
     admin
       .from("libro_capitulo_versiones")
@@ -433,6 +434,7 @@ export async function eliminarCapituloAction(input: {
       .eq("id", input.capituloId)
       .maybeSingle(),
   ]);
+  if (actas.error || versiones.error || asignaciones.error) return {ok:false,error:"No se pudo comprobar el expediente."};
   if (!capitulo.data) return { ok: false, error: "Ese capítulo ya no existe." };
   // El capítulo de prueba se va completo, con sus revisiones y actas; los
   // demás solo se eliminan si nadie ha trabajado en ellos.
@@ -454,7 +456,7 @@ export async function eliminarCapituloAction(input: {
   if (error) return { ok: false, error: "No se pudo eliminar el capítulo." };
   const rutas = [
     ...((versiones.data ?? []) as Array<{ storage_path: string }>),
-    ...((actas.data ?? []) as Array<{ storage_path: string | null }>),
+    ...((actas.data ?? []) as Array<{ storage_path: string | null; datos?: {editorial?: {storage_path?: string}} }>).flatMap(a=>[a,{storage_path:a.datos?.editorial?.storage_path??null}]),
   ]
     .map((f) => f.storage_path)
     .filter((ruta): ruta is string => !!ruta);
@@ -776,7 +778,7 @@ export async function reabrirRevisionAction(input: {
 
   const { data: revision } = await admin
     .from("libro_revisiones")
-    .select("id, capitulo_id, estado")
+    .select("id, capitulo_id, estado, borrador")
     .eq("id", input.revisionId)
     .maybeSingle();
   if (!revision) return { ok: false, error: "Esa revisión ya no existe." };
@@ -802,7 +804,9 @@ export async function reabrirRevisionAction(input: {
     .from("libro_revisiones")
     .update({
       estado: "borrador",
+      borrador: { ...normalizarBorrador(revision.borrador), declaracion: false },
       dictamen: null,
+      formulario_respuestas: null,
       comentario_general: null,
       emitida_at: null,
       updated_at: ahora,

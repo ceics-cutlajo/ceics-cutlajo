@@ -73,6 +73,8 @@ export type Revision = {
 
 /** Copia de lo impreso en el acta (columna `datos`). */
 export type DatosImpresosActa = {
+  declaracion_aceptada?: boolean;
+  editorial?: { respuestas: BorradorRevision["editorial"]; storage_path: string; sha256: string };
   obra_titulo: string;
   /** `version_id`: la versión del archivo que el revisor tuvo a la vista. */
   capitulo: { numero: number; titulo: string; version: string; version_id?: string };

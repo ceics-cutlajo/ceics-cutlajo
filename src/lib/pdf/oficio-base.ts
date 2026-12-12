@@ -122,6 +122,11 @@ export async function errorDeTextoNoImprimible(
 type Respaldo = { cabe: Cabe[]; simbolo?: PDFFont; dingbats?: PDFFont };
 const RESPALDOS = new WeakMap<PDFDocument, Respaldo>();
 
+/** También habilita los símbolos cuando el PDF parte de una plantilla existente. */
+export async function habilitarSimbolos(doc: PDFDocument): Promise<void> {
+  RESPALDOS.set(doc, { cabe: await fuentesDisponibles() });
+}
+
 function tramos(
   font: PDFFont,
   texto: string,

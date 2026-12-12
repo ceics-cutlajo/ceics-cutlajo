@@ -31,12 +31,14 @@ export function hashFolioLibro(o: {
   dictamen: string;
   observaciones: Array<{ ubicacion: string; texto: string }>;
   comentario_general: string;
+  sha256_editorial?: string;
 }): string {
   const contenido = sha256Hex(
     JSON.stringify([
       o.dictamen,
       o.observaciones.map((x) => [x.ubicacion, x.texto]),
       o.comentario_general,
+      ...(o.sha256_editorial ? [o.sha256_editorial] : []),
     ]),
   );
   return sha256Hex(

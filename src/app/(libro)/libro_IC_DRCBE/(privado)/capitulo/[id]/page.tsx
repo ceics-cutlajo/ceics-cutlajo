@@ -1,6 +1,7 @@
+import { Documentos } from "../../../_ui/documentos";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { ArrowLeft, Download, ExternalLink, FileText } from "lucide-react";
+import { ArrowLeft, ExternalLink } from "lucide-react";
 import { Aviso } from "@/components/ui/aviso";
 import { esUuid } from "@/lib/libro/bitacora";
 import { DICTAMEN_OPCION } from "@/lib/libro/constantes";
@@ -112,32 +113,14 @@ export default async function CapituloPage({
                 titulo="Revisión emitida"
                 acciones={
                   actual.acta && (
-                    <>
-                      <a
-                        href={`${RUTA_LIBRO}/archivo/acta/${actual.acta.id}`}
-                        target="_blank"
-                        rel="noopener"
-                        className="btn-primary"
-                      >
-                        <FileText aria-hidden="true" size={16} />
-                        Ver el acta {actual.acta.folio}
-                      </a>
-                      <a
-                        href={`${RUTA_LIBRO}/archivo/acta/${actual.acta.id}?descargar=1`}
-                        className="btn-secondary"
-                      >
-                        <Download aria-hidden="true" size={16} />
-                        Descargar
-                      </a>
-                    </>
+                    <Documentos id={actual.acta.id} folio={actual.acta.folio} editorial={!!actual.acta.datos?.editorial}  />
                   )
                 }
               >
                 {actual.revision.emitida_at
                   ? `Emitida el ${fechaHoraCorta(actual.revision.emitida_at)} · `
                   : ""}
-                El acta con tu firma quedó guardada y la coordinación ya puede
-                consultarla. Si necesitas corregir algo, pide a la coordinación
+                {actual.acta?.datos?.editorial ? "El acta firmada y el dictamen editorial están disponibles para ti y para la coordinación." : "El acta firmada quedó guardada."} Si necesitas corregir algo, pide a la coordinación
                 que reabra tu revisión.
               </Aviso>
 

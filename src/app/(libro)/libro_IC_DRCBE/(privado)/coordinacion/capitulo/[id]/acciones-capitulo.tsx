@@ -401,7 +401,7 @@ export function AccionesRevisor({
                 }}
               >
                 {pending && <Spinner />}
-                Sí, reabrir y anular el acta
+                Sí, reabrir y anular los documentos
               </button>
               <button
                 type="button"
@@ -415,10 +415,10 @@ export function AccionesRevisor({
           }
         >
           <p>
-            Su acta actual quedará <strong>anulada</strong> (conserva su folio y
-            así aparecerá al verificarla). El revisor recupera lo que escribió
-            para corregirlo y, al emitir de nuevo, se genera un acta con folio
-            nuevo.
+            El acta UDG y el dictamen editorial asociado quedarán <strong>anulados</strong>.
+            El folio anterior se conserva y la verificación mostrará su anulación.
+            El revisor recuperará sus respuestas para corregirlas.
+            Al emitir de nuevo se generarán ambos documentos con un nuevo folio de revisión.
           </p>
           <label htmlFor={`motivo-${revisionId}`} className={`${etiqueta} mt-3`}>
             Motivo

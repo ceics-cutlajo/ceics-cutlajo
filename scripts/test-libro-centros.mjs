@@ -1,7 +1,11 @@
 /** Pruebas de las acciones del libro con Supabase simulado en memoria.
  * Ejecutar con node --test scripts/test-libro-centros.mjs. Sin red ni correo real. */
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import {
+  evaluacionFicticia,
+  plantillaFicticia,
+} from "./libro-editorial-prueba.mjs";
+import { randomUUID, createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -13,6 +17,11 @@ import { atenderFlujo } from "./flujo-fixture.mjs";
 import { fixture } from "./performance-fixture.mjs";
 import { fotoDeFirmaFicticia, codificarPng } from "./libro-imagenes-prueba.mjs";
 
+const real = process.env.CEICS_PLANTILLA_CC;
+const plantilla = real ? fs.readFileSync(real) : await plantillaFicticia();
+const sha = (b) => createHash("sha256").update(b).digest("hex");
+let fallaSegunda = false;
+let archivoTemporal;
 const BASE = "http://127.0.0.1:4319";
 const LLAVE = "ceics-local-fixture";
 const raiz = path.resolve(import.meta.dirname, "..");
@@ -23,6 +32,18 @@ async function simular(entrada, opciones) {
   const solicitud = new Request(entrada, opciones);
   const url = new URL(solicitud.url);
   assert.equal(url.origin, BASE);
+  if (
+    fallaSegunda &&
+    solicitud.method === "POST" &&
+    url.pathname.startsWith("/storage/v1/object/libro/actas/")
+  ) {
+    if (url.pathname.includes("/cc-"))
+      return Response.json(
+        { error: "prueba", message: "prueba" },
+        { status: 400 },
+      );
+    archivoTemporal = url.pathname.split("/libro/")[1];
+  }
   const req = Readable.from([Buffer.from(await solicitud.arrayBuffer())]);
   req.method = solicitud.method;
   req.headers = Object.fromEntries(solicitud.headers);
@@ -36,10 +57,13 @@ async function simular(entrada, opciones) {
       for (const [k, v] of Object.entries(h)) headers.set(k, v);
     },
     end(bytes) {
-      respuesta = new Response(status === 204 || req.method === "HEAD" ? null : bytes, {
-        status,
-        headers,
-      });
+      respuesta = new Response(
+        status === 204 || req.method === "HEAD" ? null : bytes,
+        {
+          status,
+          headers,
+        },
+      );
     },
   });
   assert.ok(respuesta, req.url);
@@ -49,7 +73,11 @@ async function simular(entrada, opciones) {
 function cliente() {
   return createClient(BASE, LLAVE, {
     global: { fetch: simular },
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
   });
 }
 
@@ -59,6 +87,11 @@ function acciones() {
   const admin = cliente();
   let navegador = cliente();
   const dobles = {
+    ...(real
+      ? {}
+      : {
+          "./acta/plantilla-editorial": { SHA256_PLANTILLA_CC: sha(plantilla) },
+        }),
     react: { cache: (fn) => fn },
     "next/cache": { revalidatePath() {} },
     "next/navigation": {
@@ -90,10 +123,15 @@ function acciones() {
     const importar = (id) => {
       if (Object.hasOwn(dobles, id)) return dobles[id];
       if (id.startsWith("@/")) return cargar("src/" + id.slice(2) + ".ts");
-      if (id.startsWith(".")) return cargar(path.resolve(path.dirname(archivo), id) + ".ts");
+      if (id.startsWith("."))
+        return cargar(path.resolve(path.dirname(archivo), id) + ".ts");
       return require(id);
     };
-    new Function("module", "exports", "require", js)(modulo, modulo.exports, importar);
+    new Function("module", "exports", "require", js)(
+      modulo,
+      modulo.exports,
+      importar,
+    );
     return modulo.exports;
   }
   const libro = (nombre) => cargar("src/lib/libro/" + nombre + ".ts");
@@ -110,6 +148,9 @@ function acciones() {
     ...libro("sesion"),
     ...libro("revision-actions"),
     ...libro("queries"),
+    archivo: cargar(
+      "src/app/(libro)/libro_IC_DRCBE/(privado)/archivo/acta/[id]/route.ts",
+    ).GET,
     ...libro("firma-imagen"),
   };
 }
@@ -130,15 +171,19 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
   await simular(BASE + "/test/reset?esquema=con029");
   const a = acciones();
   const pedir = (email) => a.solicitarEnlaceAction(formulario({ email }));
-  const confirmar = () => a.confirmarAccesoAction(new URL(a.buzon.at(-1).enlace).searchParams);
+  const confirmar = () =>
+    a.confirmarAccesoAction(new URL(a.buzon.at(-1).enlace).searchParams);
   const entrar = async (email) => {
     const navegador = a.cambiar();
     assert.deepEqual(await pedir(email), { ok: true });
     assert.equal(a.buzon.at(-1).para, email);
-    await assert.rejects(confirmar, /redirección \/libro_IC_DRCBE$/);
+    await assert.rejects(
+      confirmar,
+      /redirección \/libro_IC_DRCBE\/bienvenida$/,
+    );
     return navegador;
   };
-  let coordinacion;
+  let coordinacion, sesionRevisor;
   const revisor = "ficticio@cualtos.udg.mx";
   const otra = "ficticia@cucs.udg.mx";
   const capituloId = randomUUID(),
@@ -153,11 +198,16 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
     codigo_udg: "2000011",
   });
 
-  await t.test("sin invitación no se envía el enlace, aun con registro abierto", async () => {
-    assert.deepEqual(await pedir("sin.asignacion@cualtos.udg.mx"), { ok: true });
-    assert.equal((await pedir("incorrecto@cualtos.udg")).ok, false);
-    assert.equal(a.buzon.length, 0);
-  });
+  await t.test(
+    "sin invitación no se envía el enlace, aun con registro abierto",
+    async () => {
+      assert.deepEqual(await pedir("sin.asignacion@cualtos.udg.mx"), {
+        ok: true,
+      });
+      assert.equal((await pedir("incorrecto@cualtos.udg")).ok, false);
+      assert.equal(a.buzon.length, 0);
+    },
+  );
   await t.test(
     "coordinación asigna por lista y rechaza un lote con dominio incompleto",
     async () => {
@@ -165,7 +215,11 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
       assert.equal(
         (
           await a.admin.from("libro_capitulos").insert([
-            { id: capituloId, numero: 1, titulo: "Primero" },
+            {
+              id: capituloId,
+              numero: 1,
+              titulo: "Lectura en la biblioteca (ejemplo ficticio)",
+            },
             { id: otroId, numero: 2, titulo: "Segundo" },
           ])
         ).error,
@@ -183,7 +237,8 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
         null,
       );
       assert.equal(
-        (await a.asignarAction({ texto: revisor + ": 1\notro@cualtos.udg: 2" })).ok,
+        (await a.asignarAction({ texto: revisor + ": 1\notro@cualtos.udg: 2" }))
+          .ok,
         false,
       );
       assert.equal(fixture.libro_asignaciones.length, 0);
@@ -193,86 +248,274 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
       assert.equal(asignado.nuevas, 2);
     },
   );
-  await t.test("se vuelve a comprobar la asignación al abrir el enlace", async () => {
-    a.cambiar();
-    await pedir(otra);
-    assert.equal(a.buzon.at(-1).para, otra);
-    fixture.libro_asignaciones.find((x) => x.revisor_email === otra).activa = false;
-    assert.equal((await confirmar()).ok, false);
-    assert.equal(await a.obtenerSesionLibro(), null);
-  });
-  await t.test("perfil estable, firma y acceso limitado a su propio capítulo", async () => {
-    fixture.libro_config[0].registro_abierto = false;
-    await entrar(revisor);
-    assert.equal((await a.guardarMisDatosAction(datos)).ok, true);
-    const u = await a.obtenerSesionLibro();
-    assert.ok(u.usuarioId && u.perfil);
-    assert.equal(u.esCoordinador, false);
-    assert.equal((await a.guardarMisDatosAction(datos)).ok, true);
-    assert.equal((await a.obtenerSesionLibro()).usuarioId, u.usuarioId);
-    assert.equal(await a.puedeLeerCapitulo(u, capituloId), true);
-    assert.equal(await a.puedeLeerCapitulo(u, otroId), false);
-    assert.equal((await a.listarMisCapitulos(u)).length, 1);
-    assert.equal((await a.asignarAction({ texto: revisor + ": 2" })).ok, false);
-    const f = a.limpiarFirma(fotoDeFirmaFicticia(900, 420));
-    const png = new Blob([codificarPng(f.datos, f.ancho, f.alto)], { type: "image/png" });
-    assert.equal(
-      (await a.subirFirmaAction(formulario({ firma: png, consentimiento: "si" }))).ok,
-      true,
-    );
-    assert.deepEqual(fixture.usuarios, usuarios);
-    assert.deepEqual(fixture.usuario_roles, roles);
-  });
-  await t.test("acta con folio y vínculo al perfil del libro", async () => {
-    const borrador = {
-      dictamen: "aprobado_obs_menores",
-      observaciones: [{ ubicacion: "Página 1", texto: "Corregir la numeración de los cuadros." }],
-      comentario_general: "",
-      declaracion: true,
-    };
-    const emitida = await a.emitirRevisionAction({ capituloId, versionId, borrador });
-    assert.equal(emitida.ok, true, emitida.error);
-    assert.match(emitida.data.folio, /^RP-IC\/\d{4}\/001$/);
-    assert.equal(
-      fixture.libro_revisiones[0].revisor_usuario_id,
-      fixture.libro_perfiles[0].usuario_id,
-    );
-    assert.equal(fixture.libro_actas[0].estado, "vigente");
-    assert.equal(fixture.libro_observaciones.length, 1);
-  });
-  await t.test("al retirar la última asignación deja de valer la sesión abierta", async () => {
-    fixture.libro_asignaciones.find((x) => x.revisor_email === revisor).activa = false;
-    assert.equal(await a.obtenerSesionLibro(), null);
-    assert.equal((await a.guardarMisDatosAction(datos)).ok, false);
-    assert.deepEqual(fixture.usuarios, usuarios);
-    assert.deepEqual(fixture.usuario_roles, roles);
-  });
-  await t.test("el perfil de coordinación previo conserva su cuenta y rol originales", async () => {
-    const email = fixture.libro_equipo[0].email;
-    a.cambiar(coordinacion);
-    assert.equal((await a.guardarMisDatosAction(datos)).ok, true);
-    const perfil = fixture.libro_perfiles.find((p) => p.email === email);
-    assert.equal(perfil.usuario_ceics_id, usuarios.find((u) => u.email === email).id);
-    assert.deepEqual(fixture.usuarios, usuarios);
-    assert.deepEqual(fixture.usuario_roles, roles);
-    assert.equal(
-      (await a.agregarEquipoAction({ email: "equipo@cucei.udg.mx", nota: "" })).ok,
-      true,
-    );
-    await entrar("equipo@cucei.udg.mx");
-    assert.equal((await a.obtenerSesionLibro()).esCoordinador, true);
-  });
-  await t.test("alta de un dominio original con el registro abierto", async () => {
-    fixture.libro_config[0].registro_abierto = true;
-    const email = "local.ficticio@academicos.udg.mx";
-    await entrar(email);
-    assert.equal((await a.guardarMisDatosAction(datos)).ok, true);
-    const u = await a.obtenerSesionLibro();
-    assert.ok(u.perfil);
-    assert.equal(u.usuarioId, fixture.usuarios.find((v) => v.email === email).id);
-    assert.ok(
-      fixture.usuario_roles.some((r) => r.usuario_id === u.usuarioId && r.rol === "investigador"),
-    );
-  });
+  await t.test(
+    "se vuelve a comprobar la asignación al abrir el enlace",
+    async () => {
+      a.cambiar();
+      await pedir(otra);
+      assert.equal(a.buzon.at(-1).para, otra);
+      fixture.libro_asignaciones.find((x) => x.revisor_email === otra).activa =
+        false;
+      assert.equal((await confirmar()).ok, false);
+      assert.equal(await a.obtenerSesionLibro(), null);
+    },
+  );
+  await t.test(
+    "perfil estable, firma y acceso limitado a su propio capítulo",
+    async () => {
+      fixture.libro_config[0].registro_abierto = false;
+      sesionRevisor = await entrar(revisor);
+      assert.equal((await a.guardarMisDatosAction(datos)).ok, true);
+      const u = await a.obtenerSesionLibro();
+      assert.ok(u.usuarioId && u.perfil);
+      assert.equal(u.esCoordinador, false);
+      assert.equal((await a.guardarMisDatosAction(datos)).ok, true);
+      assert.equal((await a.obtenerSesionLibro()).usuarioId, u.usuarioId);
+      assert.equal(await a.puedeLeerCapitulo(u, capituloId), true);
+      assert.equal(await a.puedeLeerCapitulo(u, otroId), false);
+      assert.equal((await a.listarMisCapitulos(u)).length, 1);
+      assert.equal(
+        (await a.asignarAction({ texto: revisor + ": 2" })).ok,
+        false,
+      );
+      const f = a.limpiarFirma(fotoDeFirmaFicticia(900, 420));
+      const png = new Blob([codificarPng(f.datos, f.ancho, f.alto)], {
+        type: "image/png",
+      });
+      assert.equal(
+        (
+          await a.subirFirmaAction(
+            formulario({ firma: png, consentimiento: "si" }),
+          )
+        ).ok,
+        true,
+      );
+      assert.deepEqual(fixture.usuarios, usuarios);
+      assert.deepEqual(fixture.usuario_roles, roles);
+    },
+  );
+  const archivo = (id, consulta = "") =>
+    a.archivo(new Request(BASE + "/archivo/" + id + consulta), {
+      params: Promise.resolve({ id }),
+    });
+  const borrador = {
+    editorial: evaluacionFicticia(),
+    dictamen: "aprobado_obs_menores",
+    observaciones: [
+      {
+        ubicacion: "Página 1",
+        texto: "Corregir la numeración de los cuadros.",
+      },
+    ],
+    comentario_general: "",
+    declaracion: true,
+  };
+  const emitir = () =>
+    a.emitirRevisionAction({ capituloId, versionId, borrador });
+  await t.test(
+    "se restaura un borrador parcial y no se acepta una evaluación incompleta",
+    async () => {
+      const parcial = structuredClone(borrador);
+      delete parcial.editorial.textos.meritos;
+      const guardado = await a.guardarBorradorAction({
+        capituloId,
+        borrador: parcial,
+      });
+      assert.equal(guardado.ok, true);
+      const rev = await a.obtenerRevision(
+        fixture.libro_revisiones[0].asignacion_id,
+      );
+      assert.deepEqual(rev.revision.borrador.editorial, parcial.editorial);
+      const intento = await a.emitirRevisionAction({
+        capituloId,
+        versionId,
+        borrador: parcial,
+      });
+      assert.match(intento.error, /Méritos/);
+      assert.equal(fixture.libro_actas.length, 0);
+    },
+  );
+  await t.test(
+    "sin plantilla válida se conserva el borrador y no se asigna folio",
+    async () => {
+      fixture.libro_config[0].formulario_editorial = {
+        plantilla_cc: "ZmFsc2E=",
+      };
+      assert.match((await emitir()).error, /plantilla/);
+      assert.equal(fixture.libro_actas.length, 0);
+      assert.deepEqual(
+        fixture.libro_revisiones[0].borrador.editorial,
+        borrador.editorial,
+      );
+      fixture.libro_config[0].formulario_editorial = {
+        plantilla_cc: plantilla.toString("base64"),
+      };
+    },
+  );
+  await t.test(
+    "si falla el segundo PDF se retira el primero y se conserva el folio",
+    async () => {
+      fallaSegunda = true;
+      try {
+        assert.match((await emitir()).error, /guardar el dictamen editorial/);
+      } finally {
+        fallaSegunda = false;
+      }
+      assert.ok(archivoTemporal);
+      assert.equal(
+        (await a.admin.storage.from("libro").download(archivoTemporal)).data,
+        null,
+      );
+      assert.equal(fixture.libro_actas[0].estado, "en_proceso");
+      assert.equal(fixture.libro_revisiones[0].estado, "borrador");
+    },
+  );
+  await t.test(
+    "reintento, dos descargas privadas y un solo folio con su firma",
+    async () => {
+      const emitida = await emitir();
+      assert.equal(emitida.ok, true, emitida.error);
+      assert.match(emitida.data.folio, /^RP-IC\/\d{4}\/001$/);
+      assert.equal(
+        fixture.libro_revisiones[0].revisor_usuario_id,
+        fixture.libro_perfiles[0].usuario_id,
+      );
+      assert.equal(fixture.libro_actas[0].estado, "vigente");
+      assert.equal(fixture.libro_observaciones.length, 1);
+      assert.deepEqual(await emitir(), emitida);
+      assert.equal(fixture.libro_actas.length, 1);
+      const acta = fixture.libro_actas[0];
+      assert.deepEqual(acta.datos.editorial.respuestas, borrador.editorial);
+      assert.deepEqual(
+        fixture.libro_revisiones[0].formulario_respuestas,
+        borrador.editorial,
+      );
+      for (const [tipo, ruta] of [
+        ["UDG", acta.storage_path],
+        ["CC", acta.datos.editorial.storage_path],
+      ]) {
+        const r = await archivo(
+          acta.id,
+          tipo === "CC" ? "?tipo=editorial&descargar=1" : "",
+        );
+        assert.equal(r.status, 302);
+        assert.ok(r.headers.get("location").includes(ruta));
+        const pdf = Buffer.from(
+          await (
+            await a.admin.storage.from("libro").download(ruta)
+          ).data.arrayBuffer(),
+        );
+        assert.equal(pdf.subarray(0, 5).toString(), "%PDF-");
+        if (tipo === "CC") assert.equal(sha(pdf), acta.datos.editorial.sha256);
+        if (real && process.env.CEICS_MUESTRAS)
+          fs.writeFileSync(
+            path.join(process.env.CEICS_MUESTRAS, tipo + ".pdf"),
+            pdf,
+          );
+      }
+      const [propio] = await a.listarMisCapitulos(await a.obtenerSesionLibro());
+      assert.equal(propio.acta.editorial, true);
+      a.cambiar(coordinacion);
+      const tablero = await a.obtenerTablero();
+      assert.equal(
+        tablero.filas.find((f) => f.capitulo.id === capituloId).revisores[0]
+          .acta.editorial,
+        true,
+      );
+      a.cambiar(sesionRevisor);
+      const datos = acta.datos;
+      acta.datos = {};
+      assert.equal((await archivo(acta.id, "?tipo=editorial")).status, 404);
+      assert.equal((await archivo(acta.id)).status, 302);
+      acta.datos = datos;
+    },
+  );
+  await t.test(
+    "reabrir anula ambos documentos, conserva respuestas y requiere ratificar la declaración",
+    async () => {
+      a.cambiar(coordinacion);
+      const acta = fixture.libro_actas[0];
+      assert.equal((await archivo(acta.id, "?tipo=editorial")).status, 302);
+      assert.equal(
+        (
+          await a.reabrirRevisionAction({
+            revisionId: acta.revision_id,
+            motivo: "Corrección de prueba",
+          })
+        ).ok,
+        true,
+      );
+      a.cambiar(sesionRevisor);
+      assert.equal((await archivo(acta.id)).status, 403);
+      assert.equal((await archivo(acta.id, "?tipo=editorial")).status, 403);
+      const rev = fixture.libro_revisiones[0];
+      assert.deepEqual(rev.borrador.editorial, borrador.editorial);
+      assert.equal(rev.borrador.declaracion, false);
+      borrador.dictamen = "no_publicable";
+      borrador.editorial.textos.recomendacion =
+        "No. Ejemplo ficticio de una segunda emisión.";
+      const nueva = await emitir();
+      assert.match(nueva.data.folio, /002$/);
+      assert.equal(rev.dictamen, "no_publicable");
+    },
+  );
+  await t.test(
+    "al retirar la última asignación deja de valer la sesión abierta",
+    async () => {
+      fixture.libro_asignaciones.find(
+        (x) => x.revisor_email === revisor,
+      ).activa = false;
+      assert.equal(await a.obtenerSesionLibro(), null);
+      assert.equal((await a.guardarMisDatosAction(datos)).ok, false);
+      assert.deepEqual(fixture.usuarios, usuarios);
+      assert.deepEqual(fixture.usuario_roles, roles);
+    },
+  );
+  await t.test(
+    "el perfil de coordinación previo conserva su cuenta y rol originales",
+    async () => {
+      const email = fixture.libro_equipo[0].email;
+      a.cambiar(coordinacion);
+      assert.equal((await a.guardarMisDatosAction(datos)).ok, true);
+      const perfil = fixture.libro_perfiles.find((p) => p.email === email);
+      assert.equal(
+        perfil.usuario_ceics_id,
+        usuarios.find((u) => u.email === email).id,
+      );
+      assert.deepEqual(fixture.usuarios, usuarios);
+      assert.deepEqual(fixture.usuario_roles, roles);
+      assert.equal(
+        (
+          await a.agregarEquipoAction({
+            email: "equipo@cucei.udg.mx",
+            nota: "",
+          })
+        ).ok,
+        true,
+      );
+      await entrar("equipo@cucei.udg.mx");
+      assert.equal((await a.obtenerSesionLibro()).esCoordinador, true);
+    },
+  );
+  await t.test(
+    "alta de un dominio original con el registro abierto",
+    async () => {
+      fixture.libro_config[0].registro_abierto = true;
+      const email = "local.ficticio@academicos.udg.mx";
+      await entrar(email);
+      assert.equal((await a.guardarMisDatosAction(datos)).ok, true);
+      const u = await a.obtenerSesionLibro();
+      assert.ok(u.perfil);
+      assert.equal(
+        u.usuarioId,
+        fixture.usuarios.find((v) => v.email === email).id,
+      );
+      assert.ok(
+        fixture.usuario_roles.some(
+          (r) => r.usuario_id === u.usuarioId && r.rol === "investigador",
+        ),
+      );
+    },
+  );
   assert.deepEqual(await (await simular(BASE + "/test/errores")).json(), []);
 });

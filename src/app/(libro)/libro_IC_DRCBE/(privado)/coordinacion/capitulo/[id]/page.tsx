@@ -1,6 +1,7 @@
+import { Documentos } from "../../../../_ui/documentos";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ExternalLink, FileText } from "lucide-react";
+import { ArrowLeft, ExternalLink } from "lucide-react";
 import { esUuid } from "@/lib/libro/bitacora";
 import { DICTAMEN_OPCION, NUMERO_CAPITULO_PRUEBA } from "@/lib/libro/constantes";
 import { fechaCorta, fechaHoraCorta, tamanoLegible } from "@/lib/libro/fechas";
@@ -122,15 +123,7 @@ export default async function ExpedienteCapituloPage({
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {revisor.acta && (
-                    <a
-                      href={`${RUTA_LIBRO}/archivo/acta/${revisor.acta.id}`}
-                      target="_blank"
-                      rel="noopener"
-                      className="btn-secondary"
-                    >
-                      <FileText aria-hidden="true" size={16} />
-                      Acta {revisor.acta.folio}
-                    </a>
+                    <Documentos id={revisor.acta.id} folio={revisor.acta.folio} editorial={revisor.acta.editorial}  />
                   )}
                   <AccionesRevisor
                     asignacionId={revisor.asignacionId}
@@ -193,6 +186,7 @@ export default async function ExpedienteCapituloPage({
                       ) : (
                         a.folio
                       )}
+                      {a.datos?.editorial && <a className="ml-1 underline" target="_blank" rel="noopener" href={RUTA_LIBRO+"/archivo/acta/"+a.id+"?tipo=editorial"}>Dictamen CC anulado</a>}
                       {a.motivo_anulacion ? ` (${a.motivo_anulacion})` : ""}
                     </span>
                   ))}

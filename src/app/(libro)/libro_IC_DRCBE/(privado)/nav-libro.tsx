@@ -7,6 +7,7 @@ import { RUTA_LIBRO } from "@/lib/libro/rutas";
 type Enlace = { href: string; texto: string; exacto?: boolean };
 
 const REVISOR: Enlace[] = [
+  { href: `${RUTA_LIBRO}/bienvenida`, texto: "Guía de revisión" },
   { href: RUTA_LIBRO, texto: "Mis capítulos", exacto: true },
   { href: `${RUTA_LIBRO}/mis-datos`, texto: "Mis datos y firma" },
 ];
@@ -26,13 +27,20 @@ export function NavLibro({ esCoordinador }: { esCoordinador: boolean }) {
         // El expediente de un capítulo pertenece al tablero.
         (e.href.endsWith("/coordinacion") &&
           pathname.startsWith(`${e.href}/capitulo/`)) ||
-        (e.href === RUTA_LIBRO && pathname.startsWith(`${RUTA_LIBRO}/capitulo/`))
+        (e.href === RUTA_LIBRO &&
+          pathname.startsWith(`${RUTA_LIBRO}/capitulo/`))
       : pathname.startsWith(e.href);
 
   const pintar = (e: Enlace) => (
     <Link
       key={e.href}
       href={e.href}
+      target={
+        e.href.endsWith("/bienvenida") &&
+        pathname.startsWith(RUTA_LIBRO + "/capitulo/")
+          ? "_blank"
+          : undefined
+      }
       aria-current={activo(e) ? "page" : undefined}
       className={`whitespace-nowrap border-b-2 px-3 py-2 text-sm transition-colors ${
         activo(e)
@@ -52,7 +60,10 @@ export function NavLibro({ esCoordinador }: { esCoordinador: boolean }) {
       {esCoordinador && (
         <>
           {COORDINACION.map(pintar)}
-          <span aria-hidden="true" className="mx-2 h-4 w-px shrink-0 bg-white/25" />
+          <span
+            aria-hidden="true"
+            className="mx-2 h-4 w-px shrink-0 bg-white/25"
+          />
         </>
       )}
       {REVISOR.map(pintar)}

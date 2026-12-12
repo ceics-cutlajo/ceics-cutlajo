@@ -30,11 +30,13 @@ export const DICTAMENES = [
   "aprobado",
   "aprobado_obs_menores",
   "aprobado_obs_mayores",
+  "no_publicable",
 ] as const;
 export type Dictamen = (typeof DICTAMENES)[number];
 
 /** Como lo lee el revisor al elegir. */
 export const DICTAMEN_OPCION: Record<Dictamen, string> = {
+  no_publicable: "No publicable",
   aprobado: "Aprobado tal como está",
   aprobado_obs_menores: "Aprobado con observaciones menores",
   aprobado_obs_mayores: "Aprobado con observaciones mayores",
@@ -42,6 +44,7 @@ export const DICTAMEN_OPCION: Record<Dictamen, string> = {
 
 /** Como se imprime en el recuadro del acta. */
 export const DICTAMEN_ACTA: Record<Dictamen, string> = {
+  no_publicable: "CAPÍTULO NO PUBLICABLE",
   aprobado: "CAPÍTULO APROBADO SIN OBSERVACIONES",
   aprobado_obs_menores: "CAPÍTULO APROBADO CON OBSERVACIONES MENORES",
   aprobado_obs_mayores: "CAPÍTULO APROBADO CON OBSERVACIONES MAYORES",
@@ -49,6 +52,7 @@ export const DICTAMEN_ACTA: Record<Dictamen, string> = {
 
 /** Etiqueta corta para tableros. */
 export const DICTAMEN_CORTO: Record<Dictamen, string> = {
+  no_publicable: "No publicable",
   aprobado: "Aprobado",
   aprobado_obs_menores: "Obs. menores",
   aprobado_obs_mayores: "Obs. mayores",

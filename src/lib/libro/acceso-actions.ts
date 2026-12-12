@@ -318,7 +318,7 @@ export async function confirmarAccesoAction(
   }
 
   revalidatePath(RUTA_LIBRO, "layout");
-  redirect(RUTA_LIBRO);
+  redirect(`${RUTA_LIBRO}/bienvenida`);
 }
 
 export async function salirLibroAction(): Promise<void> {

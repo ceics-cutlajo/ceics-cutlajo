@@ -27,6 +27,7 @@ export function ChipEstado({ estado }: { estado: EstadoAsignacion }) {
 }
 
 const TONO_DICTAMEN: Record<Dictamen, string> = {
+  no_publicable: "border border-bad/40 bg-bad-soft text-bad",
   aprobado: "border border-good/30 bg-white text-good",
   aprobado_obs_menores: "border border-warn/40 bg-white text-warn",
   aprobado_obs_mayores: "border border-bad/30 bg-white text-bad",

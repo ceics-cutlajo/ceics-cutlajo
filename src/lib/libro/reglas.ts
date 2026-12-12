@@ -12,9 +12,12 @@ import {
   type Dictamen,
 } from "./constantes";
 
+import { normalizarCC, faltaCC, tieneContenidoCC, type EvaluacionCC } from "./editorial";
+
 export type ObservacionBorrador = { ubicacion: string; texto: string };
 
 export type BorradorRevision = {
+  editorial: EvaluacionCC;
   dictamen: Dictamen | null;
   observaciones: ObservacionBorrador[];
   comentario_general: string;
@@ -22,6 +25,7 @@ export type BorradorRevision = {
 };
 
 export const BORRADOR_VACIO: BorradorRevision = {
+  editorial: normalizarCC(null),
   dictamen: null,
   observaciones: [],
   comentario_general: "",
@@ -42,6 +46,7 @@ export function normalizarBorrador(valor: unknown): BorradorRevision {
   >;
   const lista = Array.isArray(v.observaciones) ? v.observaciones : [];
   return {
+    editorial: normalizarCC(v.editorial),
     dictamen: esDictamen(v.dictamen) ? v.dictamen : null,
     observaciones: lista.slice(0, OBSERVACIONES_MAX).map((o) => {
       const fila = (o && typeof o === "object" ? o : {}) as Record<
@@ -77,7 +82,7 @@ export type ResultadoValidacion = { ok: true } | { ok: false; error: string };
  *   - Debe haber dictamen.
  *   - «Aprobado tal como está» no lleva observaciones (lo que se quiera decir
  *     va en el comentario general).
- *   - Los otros dos dictámenes exigen al menos una observación.
+ *   - Los dictámenes con cambios exigen al menos una observación.
  *   - Cada observación debe decir algo (mínimo de caracteres).
  *   - Si la coordinación configuró una declaración, debe estar aceptada.
  */
@@ -96,7 +101,7 @@ export function validarParaEmitir(
         "«Aprobado tal como está» no lleva observaciones. Quítalas (puedes pasar lo esencial al comentario general) o elige un dictamen con observaciones.",
     };
   }
-  if (b.dictamen !== "aprobado" && obs.length === 0) {
+  if (b.dictamen !== "aprobado" && b.dictamen !== "no_publicable" && obs.length === 0) {
     return {
       ok: false,
       error:
@@ -111,6 +116,8 @@ export function validarParaEmitir(
       };
     }
   }
+  const falta = faltaCC(normalizarCC(b.editorial));
+  if (falta) return { ok: false, error: falta.mensaje };
   if (o.requiereDeclaracion && !b.declaracion) {
     return {
       ok: false,
@@ -265,6 +272,7 @@ export function estadoAsignacion(o: {
 /** ¿El borrador ya tiene algo escrito? */
 export function borradorTieneContenido(b: BorradorRevision): boolean {
   return (
+    tieneContenidoCC(normalizarCC(b.editorial)) ||
     b.dictamen !== null ||
     b.comentario_general.trim().length > 0 ||
     observacionesEscritas(b).length > 0

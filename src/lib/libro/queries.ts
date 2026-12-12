@@ -142,7 +142,7 @@ export type MiCapitulo = {
   capitulo: CapituloConVersion;
   estado: EstadoAsignacion;
   dictamen: Dictamen | null;
-  acta: { id: string; folio: string } | null;
+  acta: { id: string; folio: string; editorial: boolean } | null;
 };
 
 /** Capítulos asignados a quien entró, con el estado de su revisión. */
@@ -194,7 +194,7 @@ export async function listarMisCapitulos(u: UsuarioLibro): Promise<MiCapitulo[]>
           : null,
       }),
       dictamen: revision?.estado === "emitida" ? revision.dictamen : null,
-      acta: acta ? { id: acta.id, folio: acta.folio } : null,
+      acta: acta ? { id: acta.id, folio: acta.folio, editorial: !!acta.datos?.editorial } : null,
     };
   });
 }
@@ -226,7 +226,7 @@ export type RevisorEnTablero = {
   revisionId: string | null;
   dictamen: Dictamen | null;
   emitidaAt: string | null;
-  acta: { id: string; folio: string } | null;
+  acta: { id: string; folio: string; editorial: boolean } | null;
 };
 
 export type FilaTablero = {
@@ -284,6 +284,7 @@ export async function obtenerTablero(): Promise<Tablero> {
       aprobado: 0,
       aprobado_obs_menores: 0,
       aprobado_obs_mayores: 0,
+      no_publicable: 0,
     },
     capitulosCompletos: 0,
   };
@@ -325,7 +326,7 @@ export async function obtenerTablero(): Promise<Tablero> {
           revisionId: revision?.id ?? null,
           dictamen: emitida ? (revision?.dictamen ?? null) : null,
           emitidaAt: emitida ? (revision?.emitida_at ?? null) : null,
-          acta: acta ? { id: acta.id, folio: acta.folio } : null,
+          acta: acta ? { id: acta.id, folio: acta.folio, editorial: !!acta.datos?.editorial } : null,
         };
       });
     resumen.capitulos++;
@@ -412,7 +413,7 @@ export async function obtenerExpedienteCapitulo(capituloId: string): Promise<{
             revisionId: revision?.id ?? null,
             dictamen: emitida ? (revision?.dictamen ?? null) : null,
             emitidaAt: emitida ? (revision?.emitida_at ?? null) : null,
-            acta: vigente ? { id: vigente.id, folio: vigente.folio } : null,
+            acta: vigente ? { id: vigente.id, folio: vigente.folio, editorial: !!vigente.datos?.editorial } : null,
           },
           revision,
           actasAnuladas: propias

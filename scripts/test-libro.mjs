@@ -6,6 +6,7 @@
  *   node --test scripts/test-libro.mjs
  */
 import assert from "node:assert/strict";
+import { evaluacionFicticia, plantillaFicticia } from "./libro-editorial-prueba.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -61,6 +62,7 @@ function cargar(archivo) {
 }
 
 const rutas = cargar("src/lib/libro/rutas.ts");
+const cc = cargar("src/lib/libro/editorial.ts");
 const reglas = cargar("src/lib/libro/reglas.ts");
 const { esCorreoLibro, esCentroAdicional } = cargar("src/lib/libro/correos.ts");
 const { esEmailUdgValido } = cargar("src/lib/auth/dominios-udg.ts");
@@ -70,6 +72,7 @@ const constantes = cargar("src/lib/libro/constantes.ts");
 const formatos = cargar("src/lib/libro/acta/formatos.ts");
 const { limpiarFirma } = cargar("src/lib/libro/firma-imagen.ts");
 const { revisarFirmaPng } = cargar("src/lib/libro/firma-png.ts");
+const { generarDictamenEditorialPdf }=cargar("src/lib/libro/acta/generar-dictamen-editorial.ts");
 const { generarActaRevisionPdf } = cargar("src/lib/libro/acta/generar-acta-revision.ts");
 const { construirCorreoAcceso } = cargar("src/lib/libro/correo-acceso-texto.ts");
 const { PDFDocument, PDFDict, PDFName, PDFStream } = require("pdf-lib");
@@ -280,6 +283,7 @@ test("al anotar se conserva lo vigente, sin repetir sesiones y recordando solo l
 // ---------------------------------------------------------------------------
 
 const borrador = (cambios = {}) => ({
+  editorial: evaluacionFicticia(),
   dictamen: "aprobado_obs_menores",
   observaciones: [{ ubicacion: "Página 3", texto: "Precisar la dosis pediátrica." }],
   comentario_general: "",
@@ -288,6 +292,31 @@ const borrador = (cambios = {}) => ({
 });
 const emitir = (b, requiereDeclaracion = true) =>
   reglas.validarParaEmitir(b, { requiereDeclaracion });
+
+test("editorial: las 16 respuestas se requieren sin convertir un no en un dato faltante", () => {
+  assert.equal(cc.faltaCC(evaluacionFicticia()), null);
+  assert.equal(cc.PREGUNTAS_CC.length,8);
+  assert.equal(cc.ABIERTAS_CC.length,8);
+  for(const [clave,preguntas] of [["textos",cc.ABIERTAS_CC],["criterios",cc.PREGUNTAS_CC]]) {
+    for (const [id] of preguntas){
+      const editorial=evaluacionFicticia();
+      editorial[clave][id]=clave==="criterios"?"false":"  ";
+      assert.equal(cc.faltaCC(cc.normalizarCC(editorial)).campo,id);
+      assert.equal(emitir(borrador({editorial})).ok,false);
+    }
+  }
+  assert.equal(emitir(borrador({editorial:undefined})).ok,false);
+  assert.equal(emitir(borrador({editorial:{...evaluacionFicticia(),area:"  "}})).ok,false);
+});
+test("editorial: escala entera de 5 a 10 y traducción de las cuatro decisiones", () => {
+  for(const valor of [null,"8",4,9.5,11,NaN]) assert.equal(cc.normalizarCC({valor}).valor,null);
+  for(const valor of [5,6,7,8,9,10]) assert.equal(cc.normalizarCC({valor}).valor,valor);
+  assert.equal(emitir(borrador({dictamen:"no_publicable",observaciones:[]})).ok,true);
+  assert.equal(cc.DECISION_CC.no_publicable,"No publicable");
+  assert.equal(cc.DECISION_CC.aprobado,"Publicable");
+  for(const k of ["aprobado_obs_menores","aprobado_obs_mayores"])
+    assert.equal(cc.DECISION_CC[k],"Publicable con modificaciones");
+});
 
 test("un dictamen con observaciones exige al menos una observación escrita", () => {
   assert.deepEqual(emitir(borrador()), { ok: true });
@@ -810,6 +839,24 @@ test("los símbolos científicos se imprimen y un emoji se rechaza diciendo cuá
     ),
     (e) => e.message.includes(`«${emoji}»`) && e.message.includes("no puede imprimir"),
   );
+});
+
+test("editorial: PDF sin identificación, título largo, caracteres científicos y respuesta que continúa",async()=>{
+  const plantilla=process.env.CEICS_PLANTILLA_CC?fs.readFileSync(process.env.CEICS_PLANTILLA_CC):await plantillaFicticia();
+  const respuestas=evaluacionFicticia();
+  respuestas.area="Educación e interpretación de datos de la biblioteca";
+  respuestas.valor=10;
+  respuestas.textos.defectos="Prueba de signos ≥ μ α ± y ≤. "+("Párrafo extenso para el salto de página. ".repeat(90))+" FINDEPRUEBA.";
+  const pdf=await generarDictamenEditorialPdf({titulo:"Título de prueba ".repeat(15),dictamen:"no_publicable",respuestas,plantilla});
+  const doc=await PDFDocument.load(pdf);
+  assert.ok(doc.getPageCount()>=4);
+  for(const page of doc.getPages())assert.deepEqual(page.getSize(),{width:595,height:842});
+  assert.ok((await tipografias(pdf)).some(t=>t.includes("Symbol")));
+  if(process.env.CEICS_PLANTILLA_CC&&process.env.CEICS_MUESTRAS)fs.writeFileSync(path.join(process.env.CEICS_MUESTRAS,"largo.pdf"),pdf);
+  const compacto=(await textoCompacto(pdf)).replace(/\s/g,"");
+  assert.ok(compacto.includes("FINDEPRUEBA"));
+  assert.ok(compacto.includes("¿ACONSEJASUPUBLICACIÓN?"));
+  assert.doesNotMatch(compacto,/RevisorFicticio|2000011|@|UniversidaddeGuadalajara|RP-IC/);
 });
 
 test("una imagen de firma dañada detiene la emisión con un mensaje claro", async () => {

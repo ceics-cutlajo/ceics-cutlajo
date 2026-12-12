@@ -1,3 +1,4 @@
+import { Documentos } from "../../_ui/documentos";
 import Link from "next/link";
 import { FileText, Upload } from "lucide-react";
 import { Aviso } from "@/components/ui/aviso";
@@ -255,15 +256,7 @@ export default async function TableroPage({
                                 <ChipEstado estado={r.estado} />
                                 {r.dictamen && <ChipDictamen dictamen={r.dictamen} />}
                                 {r.acta && (
-                                  <a
-                                    href={`${RUTA_LIBRO}/archivo/acta/${r.acta.id}`}
-                                    target="_blank"
-                                    rel="noopener"
-                                    className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
-                                  >
-                                    <FileText aria-hidden="true" size={13} />
-                                    Acta {r.acta.folio}
-                                  </a>
+                                  <Documentos id={r.acta.id} folio={r.acta.folio} editorial={r.acta.editorial} compacto />
                                 )}
                               </li>
                             ))}

@@ -3,10 +3,14 @@
 /**
  * Lo que hace el revisor par: guardar el borrador de su revisión y emitirla.
  *
- * Emitir genera el acta en PDF con su firma y deja la revisión cerrada. Es
+ * Emitir genera el acta firmada y el dictamen editorial en PDF y cierra la revisión. Es
  * repetible sin riesgo: si algo falla a medio camino, volver a emitir retoma
  * el MISMO folio (una sola acta viva por revisión, por índice único).
  */
+import { randomUUID } from "node:crypto";
+import { SHA256_PLANTILLA_CC } from "./acta/plantilla-editorial";
+import { textosCC } from "./editorial";
+import { generarDictamenEditorialPdf } from "./acta/generar-dictamen-editorial";
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fechaLarga, hoyIso } from "@/lib/actas/formatos";
@@ -60,7 +64,12 @@ async function revisorDe(
   if (!asignacion) {
     return { ok: false, error: "Este capítulo no está asignado a tu cuenta." };
   }
-  return { ok: true, u, asignacionId: asignacion.id, admin: createAdminClient() };
+  return {
+    ok: true,
+    u,
+    asignacionId: asignacion.id,
+    admin: createAdminClient(),
+  };
 }
 
 /** La revisión (ronda 1) de esa asignación; la crea vacía si no existe. */
@@ -136,6 +145,7 @@ export async function guardarBorradorAction(input: {
 function textosDe(b: BorradorRevision): string[] {
   return [
     b.comentario_general,
+    ...textosCC(b.editorial),
     ...b.observaciones.flatMap((o) => [o.ubicacion, o.texto]),
   ];
 }
@@ -149,9 +159,13 @@ type ActaViva = {
   estado: "en_proceso" | "vigente";
 };
 
-const COLUMNAS_ACTA_VIVA = "id, anio, consecutivo, folio, fecha_emision, estado";
+const COLUMNAS_ACTA_VIVA =
+  "id, anio, consecutivo, folio, fecha_emision, estado";
 
-async function actaVivaDe(admin: Admin, revisionId: string): Promise<ActaViva | null> {
+async function actaVivaDe(
+  admin: Admin,
+  revisionId: string,
+): Promise<ActaViva | null> {
   const { data } = await admin
     .from("libro_actas")
     .select(COLUMNAS_ACTA_VIVA)
@@ -180,7 +194,10 @@ async function apartarFolio(
       if (viva.estado === "vigente" || viva.fecha_emision === hoy) return viva;
       if (viva.anio === anio) {
         // Emisión que quedó a medias otro día: conserva el folio, fecha de hoy.
-        await admin.from("libro_actas").update({ fecha_emision: hoy }).eq("id", viva.id);
+        await admin
+          .from("libro_actas")
+          .update({ fecha_emision: hoy })
+          .eq("id", viva.id);
         return { ...viva, fecha_emision: hoy };
       }
       // Quedó a medias el año pasado: ese folio ya no corresponde.
@@ -238,7 +255,10 @@ async function escribirObservaciones(
   revisionId: string,
   observaciones: Array<{ ubicacion: string; texto: string }>,
 ): Promise<boolean> {
-  await admin.from("libro_observaciones").delete().eq("revision_id", revisionId);
+  await admin
+    .from("libro_observaciones")
+    .delete()
+    .eq("revision_id", revisionId);
   if (observaciones.length === 0) return true;
   const { error } = await admin.from("libro_observaciones").insert(
     observaciones.map((o, i) => ({
@@ -271,6 +291,7 @@ async function cerrarConLoImpreso(
     .from("libro_actas")
     .select("datos, emitida_at")
     .eq("id", o.actaId)
+    .eq("estado", "vigente")
     .maybeSingle();
   const impreso = (acta?.datos ?? null) as DatosImpresosActa | null;
   if (!impreso) return false;
@@ -283,7 +304,9 @@ async function cerrarConLoImpreso(
   if (!revision) return false;
   if (revision.estado === "emitida") return true;
 
-  if (!(await escribirObservaciones(admin, o.revisionId, impreso.observaciones))) {
+  if (
+    !(await escribirObservaciones(admin, o.revisionId, impreso.observaciones))
+  ) {
     return false;
   }
   // Un acta vigente nunca debe dejar la revisión a medio cerrar. Si la versión
@@ -302,6 +325,18 @@ async function cerrarConLoImpreso(
       .update({
         estado: "emitida",
         dictamen: impreso.dictamen,
+        formulario_respuestas: impreso.editorial?.respuestas ?? null,
+        ...(impreso.editorial
+          ? {
+              borrador: {
+                dictamen: impreso.dictamen,
+                observaciones: impreso.observaciones,
+                comentario_general: impreso.comentario_general,
+                declaracion: impreso.declaracion_aceptada ?? false,
+                editorial: impreso.editorial.respuestas,
+              },
+            }
+          : {}),
         comentario_general: impreso.comentario_general || null,
         version_id: versionId,
         emitida_at: acta?.emitida_at ?? ahora,
@@ -393,7 +428,8 @@ export async function emitirRevisionAction(input: {
     .update({ borrador, updated_at: new Date().toISOString() })
     .eq("id", revision.id)
     .eq("estado", "borrador");
-  if (errorGuardar) return { ok: false, error: "No se pudo guardar tu revisión." };
+  if (errorGuardar)
+    return { ok: false, error: "No se pudo guardar tu revisión." };
 
   // El acta certifica la versión que el revisor leyó, no la que haya llegado
   // después: si se cargó otra mientras revisaba, debe verla antes de emitir.
@@ -415,11 +451,20 @@ export async function emitirRevisionAction(input: {
   const observaciones = observacionesEscritas(borrador);
   const comentario = borrador.comentario_general.trim();
   const noImprimible = await errorDeTextoNoImprimible([
+    ...textosCC(borrador.editorial),
+    capitulo.titulo,
     comentario,
     ...observaciones.flatMap((o) => [o.ubicacion, o.texto]),
   ]);
   if (noImprimible) return { ok: false, error: noImprimible };
 
+  if (!capitulo.titulo?.trim()) {
+    return {
+      ok: false,
+      error:
+        "La coordinación debe completar el título del capítulo antes de emitir los documentos. Tu borrador se conserva.",
+    };
+  }
   // Firma del revisor.
   if (!u.perfil.firma_storage_path) {
     return {
@@ -430,7 +475,9 @@ export async function emitirRevisionAction(input: {
   const { data: archivoFirma } = await admin.storage
     .from(BUCKET_LIBRO)
     .download(u.perfil.firma_storage_path);
-  const firma = archivoFirma ? new Uint8Array(await archivoFirma.arrayBuffer()) : null;
+  const firma = archivoFirma
+    ? new Uint8Array(await archivoFirma.arrayBuffer())
+    : null;
   if (!firma || !revisarFirmaPng(firma).ok) {
     return {
       ok: false,
@@ -439,6 +486,22 @@ export async function emitirRevisionAction(input: {
     };
   }
 
+  // La plantilla privada solo se solicita en el servidor y al emitir.
+  const { data: formato } = await admin
+    .from("libro_config")
+    .select("formulario_editorial")
+    .eq("id", 1)
+    .maybeSingle();
+  const base = formato?.formulario_editorial?.plantilla_cc;
+  const plantilla =
+    typeof base === "string" ? Buffer.from(base, "base64") : null;
+  if (!plantilla || sha256Hex(plantilla) !== SHA256_PLANTILLA_CC) {
+    return {
+      ok: false,
+      error:
+        "La plantilla de la editorial no está disponible. Avisa a la coordinación. Tu borrador se conserva.",
+    };
+  }
   const acta = await apartarFolio(admin, {
     revisionId: revision.id,
     capituloId,
@@ -466,7 +529,24 @@ export async function emitirRevisionAction(input: {
   };
   if (acta.estado === "vigente") return responderConLaVigente(acta);
 
+  let pdfCC: Buffer;
+  try {
+    pdfCC = await generarDictamenEditorialPdf({
+      titulo: capitulo.titulo,
+      dictamen,
+      respuestas: borrador.editorial,
+      plantilla,
+    });
+  } catch {
+    return {
+      ok: false,
+      error:
+        "No se pudo preparar el dictamen editorial. Revisa los textos o avisa a la coordinación. Tu borrador se conserva.",
+    };
+  }
+  const huellaCC = sha256Hex(pdfCC);
   const hash = hashFolioLibro({
+    sha256_editorial: huellaCC,
     folio: acta.folio,
     capitulo_numero: capitulo.numero,
     codigo_udg: u.perfil.codigo_udg,
@@ -521,23 +601,53 @@ export async function emitirRevisionAction(input: {
   // La ruta lleva la huella del archivo: cada intento escribe el suyo y la
   // huella guardada en el acta siempre corresponde al PDF de esa ruta.
   const huella = sha256Hex(pdf);
-  const ruta = pathActaLibro(capituloId, acta.folio, huella);
+  // Cada intento tiene rutas propias. Un doble clic nunca elimina uno de los
+  // dos PDF ganadores, ni siquiera si los bytes resultan idénticos.
+  const intento = randomUUID();
+  const ruta = pathActaLibro(capituloId, acta.folio + "-" + intento, huella);
+  const rutaCC = pathActaLibro(
+    capituloId,
+    "CC-" + acta.folio + "-" + intento,
+    huellaCC,
+  );
+  const almacen = admin.storage.from(BUCKET_LIBRO);
+  const descartarPdf = async () => {
+    const limpieza = await almacen.remove([ruta, rutaCC]);
+    if (limpieza.error)
+      console.error("[libro/revision] limpiar intento", limpieza.error.message);
+  };
   const { error: errorSubida } = await admin.storage
     .from(BUCKET_LIBRO)
-    .upload(ruta, pdf, { contentType: "application/pdf", upsert: true });
+    .upload(ruta, pdf, { contentType: "application/pdf", upsert: false });
   if (errorSubida) {
+    await descartarPdf();
     console.error("[libro/revision] guardar acta:", errorSubida.message);
-    return { ok: false, error: "No se pudo guardar el acta. Intenta de nuevo." };
+    return {
+      ok: false,
+      error: "No se pudo guardar el acta. Intenta de nuevo.",
+    };
   }
-  const descartarPdf = async () => {
-    await admin.storage.from(BUCKET_LIBRO).remove([ruta]);
-  };
+  const { error: errorCC } = await almacen.upload(rutaCC, pdfCC, {
+    contentType: "application/pdf",
+    upsert: false,
+  });
+  if (errorCC) {
+    await descartarPdf();
+    return {
+      ok: false,
+      error:
+        "No se pudo guardar el dictamen editorial. Tu revisión sigue en borrador. Inténtalo de nuevo.",
+    };
+  }
 
   // Si la coordinación retiró la asignación mientras se generaba el acta, no
   // se emite.
   if (!(await asignacionVigente(u.email, capituloId))) {
     await descartarPdf();
-    return { ok: false, error: "Este capítulo ya no está asignado a tu cuenta." };
+    return {
+      ok: false,
+      error: "Este capítulo ya no está asignado a tu cuenta.",
+    };
   }
   // Tampoco si en ese rato la versión dejó de ser la vigente (se cargó otra o
   // se retiró): el acta solo certifica el archivo que sigue en el expediente.
@@ -558,6 +668,12 @@ export async function emitirRevisionAction(input: {
 
   const ahora = new Date().toISOString();
   const datos: DatosImpresosActa = {
+    declaracion_aceptada: !!declaracion && borrador.declaracion,
+    editorial: {
+      respuestas: borrador.editorial,
+      storage_path: rutaCC,
+      sha256: huellaCC,
+    },
     obra_titulo: config.titulo_obra,
     capitulo: {
       numero: capitulo.numero,
@@ -590,18 +706,28 @@ export async function emitirRevisionAction(input: {
     .eq("estado", "en_proceso")
     .select("id");
   if (errorActa) {
+    // Si la escritura sí se confirmó y se perdió la respuesta, conservar ambos PDF.
+    const chequeo = await admin
+      .from("libro_actas")
+      .select("estado, storage_path")
+      .eq("id", acta.id)
+      .maybeSingle();
+    if (!chequeo.error && chequeo.data?.storage_path !== ruta)
+      await descartarPdf();
     console.error("[libro/revision] cerrar acta:", errorActa.message);
     return { ok: false, error: "No se pudo cerrar el acta. Intenta de nuevo." };
   }
   if ((ganada ?? []).length === 0) {
     // Otro intento la cerró primero (o el acta ya no existe).
-    const { data: quedo } = await admin
+    const { data: quedo, error: lecturaFallida } = await admin
       .from("libro_actas")
       .select(`${COLUMNAS_ACTA_VIVA}, storage_path`)
       .eq("id", acta.id)
       .maybeSingle();
-    const vigente = quedo as (ActaViva & { storage_path: string | null }) | null;
-    if (vigente?.storage_path !== ruta) await descartarPdf();
+    const vigente = quedo as
+      | (ActaViva & { storage_path: string | null })
+      | null;
+    if (!lecturaFallida && vigente?.storage_path !== ruta) await descartarPdf();
     return vigente?.estado === "vigente"
       ? responderConLaVigente(vigente)
       : { ok: false, error: "No se pudo cerrar el acta. Intenta de nuevo." };
@@ -618,7 +744,11 @@ export async function emitirRevisionAction(input: {
     tipo: "revision_emitida",
     actorEmail: u.email,
     capituloId,
-    detalle: { folio: acta.folio, dictamen, observaciones: observaciones.length },
+    detalle: {
+      folio: acta.folio,
+      dictamen,
+      observaciones: observaciones.length,
+    },
   });
   revalidatePath(RUTA_LIBRO, "layout");
   return { ok: true, data: { actaId: acta.id, folio: acta.folio } };
