@@ -1,3 +1,4 @@
+import { constanciasEmitidas } from "@/lib/libro/constancias";
 import { Documentos } from "../../../_ui/documentos";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -52,6 +53,7 @@ export default async function CapituloPage({
   const { capitulo, versiones } = expediente;
   const hayArchivo = versiones.length > 0;
   const emitida = actual?.revision.estado === "emitida";
+  const constancias = await constanciasEmitidas(actual?.acta ? [actual.acta.id] : []);
   const urlPdf = `${RUTA_LIBRO}/archivo/capitulo/${capitulo.id}`;
 
   const observaciones =
@@ -113,7 +115,12 @@ export default async function CapituloPage({
                 titulo="Revisión emitida"
                 acciones={
                   actual.acta && (
-                    <Documentos id={actual.acta.id} folio={actual.acta.folio} editorial={!!actual.acta.datos?.editorial}  />
+                    <Documentos
+                      id={actual.acta.id}
+                      folio={actual.acta.folio}
+                      editorial={!!actual.acta.datos?.editorial}
+                      constancia={constancias.has(actual.acta.id)}
+                    />
                   )
                 }
               >

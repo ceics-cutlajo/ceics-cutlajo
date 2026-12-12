@@ -1,3 +1,4 @@
+import { constanciasEmitidas } from "@/lib/libro/constancias";
 import { Documentos } from "../_ui/documentos";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -21,6 +22,7 @@ export default async function MisCapitulosPage() {
   }
   if (!tienePerfil(u)) redirect(`${RUTA_LIBRO}/mis-datos`);
 
+  const emitidas = await constanciasEmitidas(capitulos.flatMap(c => c.acta ? [c.acta.id] : []));
   const pendientes = capitulos.filter((c) => c.estado !== "emitida").length;
 
   return (
@@ -93,7 +95,13 @@ export default async function MisCapitulosPage() {
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-2">
                 {acta && (
-                  <Documentos id={acta.id} folio={acta.folio} editorial={acta.editorial} compacto />
+                  <Documentos
+                    id={acta.id}
+                    folio={acta.folio}
+                    editorial={acta.editorial}
+                    constancia={emitidas.has(acta.id)}
+                    compacto
+                  />
                 )}
                 <Link
                   href={`${RUTA_LIBRO}/capitulo/${capitulo.id}`}

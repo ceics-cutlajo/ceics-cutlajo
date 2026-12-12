@@ -199,6 +199,55 @@ test("el QR permite cotejar el acta sin publicar la identidad del revisor", asyn
   assert.doesNotMatch(html, /Nombre reservado/);
 });
 
+test("el QR de constancia muestra la vigencia y solo permite cotejar el PDF vigente", async () => {
+  const id = "10101010-1111-8888-8888-eeeeeeeeeeee";
+  let estado = "vigente";
+  dobles["@/lib/libro/constancias"] = {
+    async verificarConstancia(codigo) {
+      if (codigo !== id) return null;
+      if (estado === "error") throw Error("incidencia simulada");
+      return {
+        estado,
+        folio: "CRP-2026-001",
+        numero: 1,
+        fecha: "2026-12-12",
+        sha256: "a".repeat(64),
+        nombre: "Nombre reservado",
+        dictamen: "no_publicable",
+      };
+    },
+  };
+  const pagina = cargar(base + "/(publico)/v/constancia/[codigo]/page").default;
+  const ver = async (codigo = id.toUpperCase()) =>
+    render(await pagina({ params: Promise.resolve({ codigo }) }));
+  const activa = await ver();
+  assert.match(activa, /Constancia vigente/);
+  assert.match(activa, /CRP-2026-001/);
+  assert.match(activa, /Comprobar el PDF/);
+  assert.doesNotMatch(activa, /Nombre reservado|no_publicable|archivo\/acta/);
+  estado = "anulada";
+  const anulada = await ver();
+  assert.match(anulada, /Constancia anulada/);
+  assert.doesNotMatch(anulada, /Comprobar el PDF/);
+  assert.match(await ver("inexistente"), /Constancia no encontrada/);
+  estado = "error";
+  assert.match(await ver(), /Consulta no disponible/);
+});
+
+test("la descarga de constancia solo aparece al registrarla en el expediente", () => {
+  const { Documentos } = cargar(base + "/_ui/documentos");
+  const props = { id: "ejemplo", folio: "Folio", editorial: true };
+  assert.doesNotMatch(render(h(Documentos, props)), /tipo=constancia/);
+  for (const compacto of [false, true]) {
+    const html = render(
+      h(Documentos, { ...props, compacto, constancia: true }),
+    );
+    assert.match(html, /tipo=constancia&amp;descargar=1/);
+    assert.match(html, /tipo=editorial/);
+    assert.match(html, /Acta UDG/);
+  }
+});
+
 test("la carga permite PDF con autoría y conserva sus bytes", async () => {
   const { PDFDocument } = require("pdf-lib");
   const pdf = await PDFDocument.create();

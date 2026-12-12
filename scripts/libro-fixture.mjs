@@ -196,6 +196,7 @@ export const UNICOS_LIBRO = {
   libro_revisiones: [["asignacion_id", "ronda"]],
   libro_observaciones: [["revision_id", "numero"]],
   libro_actas: [["folio"], ["anio", "consecutivo"]],
+  libro_eventos: [["id"]],
 };
 
 const ahoraIso = () => new Date().toISOString();

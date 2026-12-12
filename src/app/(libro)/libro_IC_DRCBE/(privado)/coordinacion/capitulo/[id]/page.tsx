@@ -1,3 +1,5 @@
+import { EmitirConstancia } from "./emitir-constancia";
+import { constanciasEmitidas, emisionHabilitada } from "@/lib/libro/constancias";
 import { Documentos } from "../../../../_ui/documentos";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -49,6 +51,9 @@ export default async function ExpedienteCapituloPage({
   // Solo se ofrece eliminar un capítulo que no tiene revisores (el servidor
   // comprueba además que no tenga actas ni asignaciones retiradas).
   const sinMovimientos = revisiones.length === 0;
+  const constancias = await constanciasEmitidas(
+    revisiones.flatMap(({ revisor }) => revisor.acta ? [revisor.acta.id] : []),
+  );
   const esPrueba = capitulo.numero === NUMERO_CAPITULO_PRUEBA;
 
   return (
@@ -156,8 +161,21 @@ export default async function ExpedienteCapituloPage({
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {revisor.acta && (
-                    <Documentos id={revisor.acta.id} folio={revisor.acta.folio} editorial={revisor.acta.editorial}  />
+                    <Documentos
+                      id={revisor.acta.id}
+                      folio={revisor.acta.folio}
+                      editorial={revisor.acta.editorial}
+                      constancia={constancias.has(revisor.acta.id)}
+                    />
                   )}
+                  {revisor.acta && revisor.estado === "emitida" && !esPrueba &&
+                    !constancias.has(revisor.acta.id) && emisionHabilitada() && (
+                      <EmitirConstancia
+                        actaId={revisor.acta.id}
+                        numero={capitulo.numero}
+                        nombre={revisor.nombre ?? revisor.email}
+                      />
+                    )}
                   <AccionesRevisor
                     asignacionId={revisor.asignacionId}
                     revisionId={revisor.estado === "emitida" ? revisor.revisionId : null}

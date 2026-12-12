@@ -78,7 +78,7 @@ export type DatosImpresosActa = {
   obra_titulo: string;
   /** `version_id`: la versión del archivo que el revisor tuvo a la vista. */
   capitulo: { numero: number; titulo: string; version: string; version_id?: string };
-  revisor: { nombre: string; codigo_udg: string; email: string };
+  revisor: { nombre: string; grado?: string | null; codigo_udg: string; email: string };
   dictamen: Dictamen;
   observaciones: Array<{ ubicacion: string; texto: string }>;
   comentario_general: string;

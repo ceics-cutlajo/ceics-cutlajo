@@ -12,6 +12,7 @@ import { createRequire } from "node:module";
 import { Readable } from "node:stream";
 import { test } from "node:test";
 import ts from "typescript";
+import { PDFDocument, PDFName } from "pdf-lib";
 import { createClient } from "@supabase/supabase-js";
 import { atenderFlujo } from "./flujo-fixture.mjs";
 import { fixture } from "./performance-fixture.mjs";
@@ -150,6 +151,8 @@ function acciones() {
     ...libro("queries"),
     ...libro("seguimiento"),
     ...libro("invitacion"),
+    ...libro("constancia-actions"),
+    ...libro("constancias"),
     archivo: cargar(
       "src/app/(libro)/libro_IC_DRCBE/(privado)/archivo/acta/[id]/route.ts",
     ).GET,
@@ -463,6 +466,120 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
     },
   );
   await t.test(
+    "constancia por capítulo solo con autorización y plantilla aprobada",
+    async () => {
+      const acta = fixture.libro_actas[0];
+      const emitir = () => a.emitirConstanciaAction(acta.id);
+      assert.match((await emitir()).error, /coordinación/);
+      assert.equal((await archivo(acta.id, "?tipo=constancia")).status, 404);
+      a.cambiar(coordinacion);
+      const claves = ["NEXT_PUBLIC_APP_URL", "LIBRO_CONSTANCIA_SHA256"];
+      for (const key of claves) {
+        const antes = process.env[key];
+        t.after(() => {
+          if (antes === undefined) delete process.env[key];
+          else process.env[key] = antes;
+        });
+      }
+      process.env.NEXT_PUBLIC_APP_URL = "https://prueba.invalid";
+      delete process.env.LIBRO_CONSTANCIA_SHA256;
+      assert.match((await emitir()).error, /plantilla/);
+      const doc = await PDFDocument.create();
+      doc.addPage([792, 612]).drawText("MUESTRA SIN VALIDEZ");
+      doc.setSubject(acta.datos.obra_titulo);
+      const anio = new Intl.DateTimeFormat("en-CA", {
+        year: "numeric",
+        timeZone: "America/Mexico_City",
+      }).format(new Date());
+      doc.setTitle("Constancia " + anio);
+      const fondo = await doc.save();
+      const guardado = await a.admin.storage
+        .from("libro")
+        .upload("plantillas/constancia-" + anio + ".pdf", fondo, {
+          contentType: "application/pdf",
+        });
+      assert.equal(guardado.error, null);
+      process.env.LIBRO_CONSTANCIA_SHA256 = "0".repeat(64);
+      assert.match((await emitir()).error, /plantilla/);
+      process.env.LIBRO_CONSTANCIA_SHA256 = sha(fondo);
+      const original = acta.datos.capitulo.numero;
+      acta.datos.capitulo.numero = 999;
+      assert.equal((await emitir()).ok, false);
+      acta.datos.capitulo.numero = original;
+      const titulo = acta.datos.obra_titulo;
+      acta.datos.obra_titulo = "Otra obra";
+      assert.match((await emitir()).error, /plantilla/);
+      acta.datos.obra_titulo = titulo;
+      assert.deepEqual([...(await a.constanciasEmitidas([acta.id]))], []);
+      a.cambiar(sesionRevisor);
+    },
+  );
+
+  await t.test(
+    "doble clic genera un único PDF, con folio y verificación sin datos personales",
+    async () => {
+      const acta = fixture.libro_actas[0];
+      a.cambiar(coordinacion);
+      const certificar = () => a.emitirConstanciaAction(acta.id);
+      const [primera, segunda] = await Promise.all([
+        certificar(),
+        certificar(),
+      ]);
+      assert.equal(primera.ok, true, primera.error);
+      assert.deepEqual(segunda, primera);
+      assert.deepEqual(await certificar(), primera);
+      assert.deepEqual(
+        [...(await a.constanciasEmitidas([acta.id, randomUUID()]))],
+        [acta.id],
+      );
+      const eventos = fixture.libro_eventos.filter(
+        (e) => e.tipo === a.EMISION_CONSTANCIA,
+      );
+      assert.equal(eventos.length, 1);
+      const { id: codigo, detalle } = eventos[0];
+      assert.equal(codigo, a.codigoConstancia(acta.id));
+      assert.equal(await a.verificarConstancia(randomUUID()), null);
+      assert.equal(await a.verificarConstancia(acta.hash_folio), null);
+      const blob = (
+        await a.admin.storage.from("libro").download(detalle.storage_path)
+      ).data;
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const doc = await PDFDocument.load(bytes);
+      assert.equal(doc.getPageCount(), 1);
+      const link = doc.getPages()[0].node.Annots().lookup(0);
+      const url = link
+        .lookup(PDFName.of("A"))
+        .lookup(PDFName.of("URI"))
+        .decodeText();
+      assert.equal(
+        url,
+        "https://prueba.invalid/libro_IC_DRCBE/v/constancia/" +
+          codigo.toUpperCase(),
+      );
+      a.cambiar();
+      const consulta = await a.verificarConstancia(codigo);
+      assert.deepEqual(consulta, {
+        folio: "CRP-" + acta.anio + "-001",
+        fecha: detalle.fecha,
+        numero: 1,
+        estado: "vigente",
+        sha256: sha(bytes),
+      });
+      assert.notEqual(
+        sha(Buffer.concat([bytes, Buffer.from("cambio")])),
+        consulta.sha256,
+      );
+      assert.notEqual((await archivo(acta.id, "?tipo=constancia")).status, 302);
+      a.cambiar(sesionRevisor);
+      const respuesta = await archivo(acta.id, "?tipo=constancia&descargar=1");
+      assert.equal(respuesta.status, 302);
+      assert.ok(
+        respuesta.headers.get("location").includes(detalle.storage_path),
+      );
+    },
+  );
+
+  await t.test(
     "solo coordinación cierra correcciones menores sobre otro PDF con dos actas vigentes",
     async () => {
       const obtener = async () =>
@@ -593,6 +710,9 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
       );
       a.cambiar(sesionRevisor);
       assert.equal((await archivo(acta.id)).status, 403);
+      const anterior = a.codigoConstancia(acta.id);
+      assert.equal((await a.verificarConstancia(anterior)).estado, "anulada");
+      assert.equal((await archivo(acta.id, "?tipo=constancia")).status, 403);
       assert.equal((await archivo(acta.id, "?tipo=editorial")).status, 403);
       const rev = fixture.libro_revisiones[0];
       assert.deepEqual(rev.borrador.editorial, borrador.editorial);
@@ -603,6 +723,20 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
       const nueva = await emitir();
       assert.match(nueva.data.folio, /002$/);
       assert.equal(rev.dictamen, "no_publicable");
+      a.cambiar(coordinacion);
+      assert.equal((await a.emitirConstanciaAction(acta.id)).ok, false);
+      assert.equal((await archivo(acta.id, "?tipo=constancia")).status, 404);
+      const vigente = fixture.libro_actas.find((a) => a.estado === "vigente");
+      const codigo = a.codigoConstancia(vigente.id);
+      assert.notEqual(codigo, anterior);
+      assert.equal(await a.verificarConstancia(codigo), null);
+      assert.match(
+        (await a.emitirConstanciaAction(vigente.id)).data.folio,
+        /-002$/,
+      );
+      assert.equal((await a.verificarConstancia(codigo)).estado, "vigente");
+      assert.equal((await a.verificarConstancia(anterior)).estado, "anulada");
+      a.cambiar(sesionRevisor);
     },
   );
   await t.test(

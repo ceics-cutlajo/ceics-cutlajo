@@ -5,6 +5,7 @@
  */
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { codigoConstancia, registroConstancia } from "@/lib/libro/constancias";
 import { esUuid } from "@/lib/libro/bitacora";
 import { BUCKET_LIBRO, VIGENCIA_DESCARGA_ACTA_S } from "@/lib/libro/constantes";
 import { RUTA_LIBRO } from "@/lib/libro/rutas";
@@ -61,14 +62,26 @@ export async function GET(
   const paramsURL = new URL(request.url).searchParams;
   const descargar = paramsURL.get("descargar") === "1";
   const cc = paramsURL.get("tipo") === "editorial";
-  const ruta = cc ? acta.datos?.editorial?.storage_path : acta.storage_path;
+  const constancia = paramsURL.get("tipo") === "constancia";
+  const registro =
+    constancia && acta.estado === "vigente"
+      ? await registroConstancia(codigoConstancia(id))
+      : null;
+  if (constancia && !registro) return texto("Constancia no disponible.", 404);
+  const ruta = registro
+    ? registro.storage_path
+    : cc
+      ? acta.datos?.editorial?.storage_path
+      : acta.storage_path;
   if (
     typeof ruta !== "string" ||
     !ruta.startsWith("actas/" + acta.capitulo_id + "/") ||
     ruta.includes("..")
   )
     return texto("Documento no encontrado.", 404);
-  const nombre = `${cc ? "Dictamen-CC" : "Acta-UDG"}-${String(acta.folio).replace(/[^A-Za-z0-9]+/g, "-")}.pdf`;
+  const nombre = registro
+    ? "Constancia-" + registro.folio + ".pdf"
+    : `${cc ? "Dictamen-CC" : "Acta-UDG"}-${String(acta.folio).replace(/[^A-Za-z0-9]+/g, "-")}.pdf`;
   const { data, error } = await admin.storage
     .from(BUCKET_LIBRO)
     .createSignedUrl(

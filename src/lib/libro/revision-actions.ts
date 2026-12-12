@@ -683,6 +683,7 @@ export async function emitirRevisionAction(input: {
     },
     revisor: {
       nombre: nombrePerfil(u.perfil),
+      grado: u.perfil.grado,
       codigo_udg: u.perfil.codigo_udg,
       email: u.email,
     },
