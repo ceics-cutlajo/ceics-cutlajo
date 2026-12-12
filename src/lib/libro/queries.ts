@@ -8,6 +8,7 @@
  */
 import { cache } from "react";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { evaluarMenores, leerSeguimiento, type CierreMenores } from "./seguimiento";
 import type { Dictamen } from "./constantes";
 import {
   borradorTieneContenido,
@@ -139,7 +140,7 @@ async function actasVigentes(
 }
 
 export type MiCapitulo = {
-  capitulo: CapituloConVersion;
+  capitulo: Pick<Capitulo, "id" | "numero" | "titulo"> & { version: boolean };
   estado: EstadoAsignacion;
   dictamen: Dictamen | null;
   acta: { id: string; folio: string; editorial: boolean } | null;
@@ -158,10 +159,10 @@ export async function listarMisCapitulos(u: UsuarioLibro): Promise<MiCapitulo[]>
 
   const capituloIds = lista.map((a) => a.capitulo_id);
   const [capitulos, versiones, revisiones] = await Promise.all([
-    admin.from("libro_capitulos").select(COLUMNAS_CAPITULO).in("id", capituloIds),
+    admin.from("libro_capitulos").select("id, numero, titulo").in("id", capituloIds),
     admin
       .from("libro_capitulo_versiones")
-      .select(COLUMNAS_VERSION)
+      .select("capitulo_id")
       .in("capitulo_id", capituloIds),
     admin
       .from("libro_revisiones")
@@ -175,15 +176,13 @@ export async function listarMisCapitulos(u: UsuarioLibro): Promise<MiCapitulo[]>
   const revs = ((revisiones.data ?? []) as Record<string, unknown>[]).map(aRevision);
   const actas = await actasVigentes(revs.map((r) => r.id));
 
-  return conVersiones(
-    (capitulos.data ?? []) as Capitulo[],
-    (versiones.data ?? []) as VersionCapitulo[],
-  ).map((capitulo) => {
+  const conPdf = new Set((versiones.data ?? []).map(v => v.capitulo_id));
+  return (capitulos.data ?? []).sort((a, b) => a.numero - b.numero).map((capitulo) => {
     const asignacion = lista.find((a) => a.capitulo_id === capitulo.id)!;
     const revision = revs.find((r) => r.asignacion_id === asignacion.id) ?? null;
     const acta = revision ? actas.get(revision.id) : undefined;
     return {
-      capitulo,
+      capitulo: { id: capitulo.id, numero: capitulo.numero, titulo: capitulo.titulo, version: conPdf.has(capitulo.id) },
       estado: estadoAsignacion({
         registrado: true,
         revision: revision
@@ -219,6 +218,8 @@ export async function obtenerRevision(
 export type RevisorEnTablero = {
   asignacionId: string;
   email: string;
+  aceptadaAt: string | null;
+  versionId: string | null;
   /** Nombre con grado si ya capturó sus datos. */
   nombre: string | null;
   tieneFirma: boolean;
@@ -232,6 +233,7 @@ export type RevisorEnTablero = {
 export type FilaTablero = {
   capitulo: CapituloConVersion;
   revisores: RevisorEnTablero[];
+  menores: CierreMenores;
 };
 
 export type Tablero = {
@@ -254,13 +256,14 @@ export type Tablero = {
 /** Todo lo que ve la coordinación: capítulos × revisores. */
 export async function obtenerTablero(): Promise<Tablero> {
   const admin = createAdminClient();
-  const [capitulos, versiones, asignaciones, revisiones, perfiles] =
+  const [capitulos, versiones, asignaciones, revisiones, perfiles, seguimiento] =
     await Promise.all([
       admin.from("libro_capitulos").select(COLUMNAS_CAPITULO),
       admin.from("libro_capitulo_versiones").select(COLUMNAS_VERSION),
       admin.from("libro_asignaciones").select(COLUMNAS_ASIGNACION).eq("activa", true),
       admin.from("libro_revisiones").select(COLUMNAS_REVISION).eq("ronda", 1),
       admin.from("libro_perfiles").select(COLUMNAS_PERFIL),
+      leerSeguimiento(admin),
     ]);
   const revs = ((revisiones.data ?? []) as Record<string, unknown>[]).map(aRevision);
   const actas = await actasVigentes(
@@ -320,6 +323,8 @@ export async function obtenerTablero(): Promise<Tablero> {
         return {
           asignacionId: a.id,
           email: a.revisor_email,
+          aceptadaAt: seguimiento.aceptaciones.get(a.revisor_email) ?? null,
+          versionId: revision?.version_id ?? null,
           nombre: perfil ? nombrePerfilConGrado(perfil) : null,
           tieneFirma: !!perfil?.firma_storage_path,
           estado,
@@ -335,7 +340,8 @@ export async function obtenerTablero(): Promise<Tablero> {
     else if (revisores.every((r) => r.estado === "emitida")) {
       resumen.capitulosCompletos++;
     }
-    return { capitulo, revisores };
+    const menores = evaluarMenores(capitulo.id, versiones.data ?? [], revisores, seguimiento.cierres);
+    return { capitulo, revisores, menores };
   });
 
   return { filas, resumen };
@@ -352,11 +358,12 @@ export async function obtenerExpedienteCapitulo(capituloId: string): Promise<{
   capitulo: Capitulo;
   versiones: VersionCapitulo[];
   revisiones: DetalleRevision[];
+  menores: CierreMenores;
 } | null> {
   const base = await obtenerCapitulo(capituloId);
   if (!base) return null;
   const admin = createAdminClient();
-  const [asignaciones, revisiones, actasTodas] = await Promise.all([
+  const [asignaciones, revisiones, actasTodas, seguimiento] = await Promise.all([
     admin
       .from("libro_asignaciones")
       .select(COLUMNAS_ASIGNACION)
@@ -368,8 +375,12 @@ export async function obtenerExpedienteCapitulo(capituloId: string): Promise<{
       .eq("capitulo_id", capituloId)
       .eq("ronda", 1),
     admin.from("libro_actas").select(COLUMNAS_ACTA).eq("capitulo_id", capituloId),
+    leerSeguimiento(admin),
   ]);
   const lista = (asignaciones.data ?? []) as Asignacion[];
+  if (asignaciones.error || revisiones.error || actasTodas.error) {
+    throw new Error("No se pudo comprobar el expediente completo.");
+  }
   const correos = lista.map((a) => a.revisor_email);
   const perfiles =
     correos.length > 0
@@ -380,48 +391,48 @@ export async function obtenerExpedienteCapitulo(capituloId: string): Promise<{
   const revs = ((revisiones.data ?? []) as Record<string, unknown>[]).map(aRevision);
   const actas = (actasTodas.data ?? []) as ActaLibro[];
 
-  return {
-    capitulo: base.capitulo,
-    versiones: base.versiones,
-    revisiones: lista
-      .sort((a, b) => a.revisor_email.localeCompare(b.revisor_email))
-      .map((a) => {
-        const perfil = perfiles.find((p) => p.email === a.revisor_email) ?? null;
-        const revision = revs.find((r) => r.asignacion_id === a.id) ?? null;
-        const propias = revision
-          ? actas.filter((x) => x.revision_id === revision.id)
-          : [];
-        const vigente = propias.find(
-          (x) => x.estado === "vigente" && x.tipo === "revision",
-        );
-        const emitida = revision?.estado === "emitida";
-        return {
-          revisor: {
-            asignacionId: a.id,
-            email: a.revisor_email,
-            nombre: perfil ? nombrePerfilConGrado(perfil) : null,
-            tieneFirma: !!perfil?.firma_storage_path,
-            estado: estadoAsignacion({
-              registrado: perfil !== null,
-              revision: revision
-                ? {
-                    estado: revision.estado,
-                    tieneContenido: borradorTieneContenido(revision.borrador),
-                  }
-                : null,
-            }),
-            revisionId: revision?.id ?? null,
-            dictamen: emitida ? (revision?.dictamen ?? null) : null,
-            emitidaAt: emitida ? (revision?.emitida_at ?? null) : null,
-            acta: vigente ? { id: vigente.id, folio: vigente.folio, editorial: !!vigente.datos?.editorial } : null,
-          },
-          revision,
-          actasAnuladas: propias
-            .filter((x) => x.estado === "anulada")
-            .sort((x, y) => x.consecutivo - y.consecutivo),
-        };
-      }),
-  };
+  const detalle: DetalleRevision[] = lista
+    .sort((a, b) => a.revisor_email.localeCompare(b.revisor_email))
+    .map((a) => {
+      const perfil = perfiles.find((p) => p.email === a.revisor_email) ?? null;
+      const revision = revs.find((r) => r.asignacion_id === a.id) ?? null;
+      const propias = revision
+        ? actas.filter((x) => x.revision_id === revision.id)
+        : [];
+      const vigente = propias.find(
+        (x) => x.estado === "vigente" && x.tipo === "revision",
+      );
+      const emitida = revision?.estado === "emitida";
+      return {
+        revisor: {
+          asignacionId: a.id,
+          email: a.revisor_email,
+          aceptadaAt: seguimiento.aceptaciones.get(a.revisor_email) ?? null,
+          versionId: revision?.version_id ?? null,
+          nombre: perfil ? nombrePerfilConGrado(perfil) : null,
+          tieneFirma: !!perfil?.firma_storage_path,
+          estado: estadoAsignacion({
+            registrado: perfil !== null,
+            revision: revision
+              ? {
+                  estado: revision.estado,
+                  tieneContenido: borradorTieneContenido(revision.borrador),
+                }
+              : null,
+          }),
+          revisionId: revision?.id ?? null,
+          dictamen: emitida ? (revision?.dictamen ?? null) : null,
+          emitidaAt: emitida ? (revision?.emitida_at ?? null) : null,
+          acta: vigente ? { id: vigente.id, folio: vigente.folio, editorial: !!vigente.datos?.editorial } : null,
+        },
+        revision,
+        actasAnuladas: propias
+          .filter((x) => x.estado === "anulada")
+          .sort((x, y) => x.consecutivo - y.consecutivo),
+      };
+    });
+  const menores = evaluarMenores(capituloId, base.versiones, detalle.map(d => d.revisor), seguimiento.cierres);
+  return { ...base, revisiones: detalle, menores };
 }
 
 /** Observaciones emitidas de una revisión, en su orden. */

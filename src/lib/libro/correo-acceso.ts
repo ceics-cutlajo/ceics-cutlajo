@@ -19,6 +19,7 @@ export async function enviarCorreoAcceso(o: {
   para: string;
   enlace: string;
   tituloObra: string;
+  invitacion?: boolean;
 }): Promise<ResultadoCorreoAcceso> {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) {
@@ -43,6 +44,7 @@ export async function enviarCorreoAcceso(o: {
   const correo = construirCorreoAcceso({
     enlace: o.enlace,
     tituloObra: o.tituloObra,
+    invitacion: o.invitacion,
   });
 
   const r = await enviarConReintento(async () => {

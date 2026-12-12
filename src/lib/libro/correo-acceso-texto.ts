@@ -12,14 +12,16 @@ export type CorreoAcceso = { asunto: string; texto: string; html: string };
 export function construirCorreoAcceso(o: {
   enlace: string;
   tituloObra: string;
+  invitacion?: boolean;
 }): CorreoAcceso {
-  const asunto = "Su acceso a la revisión por pares";
+  const asunto = o.invitacion ? "Invitación a la revisión externa por pares" : "Su acceso a la revisión por pares";
+  const invitacion = "La editorial ha solicitado una revisión por pares. Agradecemos su colaboración como revisor externo. Su aceptación solo se registrará al pulsar «Aceptar invitación y entrar» en la plataforma.";
   const texto = [
     "Estimado(a) revisor(a):",
     "",
     `Recibimos una solicitud de acceso a la revisión por pares de la obra «${o.tituloObra}» con este correo institucional.`,
     "",
-    "Para confirmar su correo y entrar, abra este enlace:",
+    o.invitacion ? invitacion : "Para confirmar su correo y entrar, abra este enlace:",
     o.enlace,
     "",
     "El enlace es personal, sirve una sola vez y vence en poco tiempo. Si venció, solicite otro desde la misma página de acceso.",
@@ -36,16 +38,17 @@ export function construirCorreoAcceso(o: {
   <div style="max-width:560px;margin:32px auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.06);">
     <div style="background:${EMAIL_COLORES.encabezado};padding:24px 32px;color:#ffffff;">
       <div style="font-size:11px;letter-spacing:0.12em;text-transform:uppercase;opacity:0.85;">Revisión por pares</div>
-      <div style="font-size:20px;font-weight:600;margin-top:4px;">Confirme su acceso</div>
+      <div style="font-size:20px;font-weight:600;margin-top:4px;">${o.invitacion ? "Invitación a revisar la obra" : "Confirme su acceso"}</div>
     </div>
     <div style="padding:28px 32px;">
       <p style="margin:0 0 16px 0;font-size:15px;line-height:1.6;">
         Estimado(a) revisor(a): recibimos una solicitud de acceso a la revisión por pares de la obra
         <strong>«${escapeHtml(o.tituloObra)}»</strong> con este correo institucional.
       </p>
+      ${o.invitacion ? `<p style="font-size:15px;line-height:1.6;">${invitacion}</p>` : ""}
       <div style="text-align:center;margin:28px 0 20px 0;">
         <a href="${escapeHtml(o.enlace)}" style="display:inline-block;background:${EMAIL_COLORES.cta};color:#ffffff;text-decoration:none;padding:12px 28px;border-radius:8px;font-size:15px;font-weight:500;">
-          Confirmar mi correo y entrar
+          ${o.invitacion ? "Ver invitación" : "Confirmar mi correo y entrar"}
         </a>
       </div>
       <p style="margin:0 0 12px 0;font-size:13px;color:${EMAIL_COLORES.textoSuave};line-height:1.6;">

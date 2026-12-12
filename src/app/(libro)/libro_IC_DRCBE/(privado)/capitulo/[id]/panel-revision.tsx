@@ -42,7 +42,7 @@ const AYUDA_DICTAMEN: Record<Dictamen, string> = {
     "No se recomienda publicar el capítulo. Justifica la decisión en el apartado editorial.",
   aprobado: "Puede publicarse como está. No lleva observaciones.",
   aprobado_obs_menores:
-    "Requiere precisiones o ajustes de forma que no cambian el fondo.",
+    "Recomiendas publicar tras ajustes puntuales que no cambian el fondo. Si solo hay cambios menores, coordinación verificará las correcciones sin pedirte una segunda revisión.",
   aprobado_obs_mayores: "Requiere cambios de fondo antes de publicarse.",
 };
 

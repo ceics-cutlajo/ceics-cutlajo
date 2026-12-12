@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { DECLARACION_INVITACION } from "@/lib/libro/invitacion";
 import { Aviso } from "@/components/ui/aviso";
 import { RUTA_LIBRO } from "@/lib/libro/rutas";
 import { obtenerSesionLibro } from "@/lib/libro/sesion";
@@ -14,11 +15,12 @@ export const dynamic = "force-dynamic";
 export default async function ConfirmarPage({
   searchParams,
 }: {
-  searchParams: Promise<{ token_hash?: string; type?: string; k?: string }>;
+  searchParams: Promise<{ token_hash?: string; type?: string; k?: string; invitacion?: string }>;
 }) {
   const [sp, sesion] = await Promise.all([searchParams, obtenerSesionLibro()]);
   const tokenHash = typeof sp.token_hash === "string" ? sp.token_hash : "";
   const tipo = typeof sp.type === "string" ? sp.type : "";
+  const invitacion = sp.invitacion === "1";
   const sello = typeof sp.k === "string" ? sp.k : "";
 
   if (!tokenHash || !tipo || !sello) {
@@ -42,11 +44,12 @@ export default async function ConfirmarPage({
     <div className="space-y-5">
       <div>
         <h1 className="font-display text-2xl font-semibold text-ink-900">
-          Confirma tu acceso
+          {invitacion ? "Invitación a la revisión por pares" : "Confirma tu acceso"}
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-ink-600">
-          Pulsa el botón para confirmar tu correo institucional y entrar a la
-          revisión por pares.
+          {invitacion
+            ? DECLARACION_INVITACION
+            : "Pulsa el botón para confirmar tu correo institucional y entrar a la revisión por pares."}
         </p>
       </div>
       {sesion && (
@@ -60,8 +63,14 @@ export default async function ConfirmarPage({
         tokenHash={tokenHash}
         tipo={tipo}
         sello={sello}
+        invitacion={invitacion}
         haySesion={!!sesion}
       />
+      {invitacion && (
+        <Link href={`${RUTA_LIBRO}/ingresar`} className="btn-secondary w-full">
+          Volver sin aceptar
+        </Link>
+      )}
     </div>
   );
 }

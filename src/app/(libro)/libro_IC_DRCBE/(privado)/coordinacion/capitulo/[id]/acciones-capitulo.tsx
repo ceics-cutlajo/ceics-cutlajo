@@ -10,6 +10,7 @@ import { useRouter } from "next/navigation";
 import { Upload } from "lucide-react";
 import {
   asignarAction,
+  validarMenoresAction,
   eliminarCapituloAction,
   guardarCapituloAction,
   quitarAsignacionAction,
@@ -465,5 +466,31 @@ export function AccionesRevisor({
         No
       </button>
     </span>
+  );
+}
+
+export function AprobarMenores({ capituloId, cierreId }: { capituloId: string; cierreId: string }) {
+  const [comprobado, setComprobado] = useState(false);
+  const [pendiente, iniciar] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const router = useRouter();
+  return (
+    <div className="space-y-3">
+      <label className="flex items-start gap-2 text-sm text-ink-800">
+        <input type="checkbox" className="mt-1" checked={comprobado} disabled={pendiente}
+          onChange={e => setComprobado(e.target.checked)} />
+        Comparé la versión corregida con todos los dictámenes y confirmé que se atendieron las observaciones menores.
+      </label>
+      {error && <Aviso tono="error">{error}</Aviso>}
+      <button type="button" className="btn-primary" disabled={pendiente || !comprobado}
+        onClick={() => iniciar(async () => {
+          setError(null);
+          const r = await validarMenoresAction({ capituloId, cierreId, comprobado });
+          if (!r.ok) setError(r.error);
+          else router.refresh();
+        })}>
+        {pendiente ? "Registrando…" : "Aprobar para publicación"}
+      </button>
+    </div>
   );
 }

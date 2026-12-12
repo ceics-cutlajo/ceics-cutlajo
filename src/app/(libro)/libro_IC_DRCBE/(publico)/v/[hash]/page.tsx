@@ -79,7 +79,6 @@ export default async function VerificacionActaLibroPage({
           "Capítulo",
           `${datos.capitulo.numero}. ${datos.capitulo.titulo}`.trim(),
         )}
-        {fila("Revisor(a) par", datos.revisor.nombre)}
         {fila(
           "Dictamen",
           esDictamen(datos.dictamen) ? DICTAMEN_ACTA[datos.dictamen] : "—",

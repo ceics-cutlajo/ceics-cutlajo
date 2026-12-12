@@ -12,11 +12,13 @@ export function BotonConfirmar({
   tipo,
   sello,
   haySesion,
+  invitacion,
 }: {
   tokenHash: string;
   tipo: string;
   sello: string;
   haySesion: boolean;
+  invitacion: boolean;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,9 +53,20 @@ export function BotonConfirmar({
       <input type="hidden" name="token_hash" value={tokenHash} />
       <input type="hidden" name="type" value={tipo} />
       <input type="hidden" name="k" value={sello} />
-      <button type="submit" disabled={pending} aria-busy={pending} className="btn-primary w-full">
+      <button
+        type="submit"
+        name="aceptar"
+        value={invitacion ? "si" : "no"}
+        disabled={pending}
+        aria-busy={pending}
+        className="btn-primary w-full"
+      >
         {pending && <Spinner />}
-        {pending ? "Confirmando…" : "Confirmar mi correo y entrar"}
+        {pending
+          ? "Confirmando…"
+          : invitacion
+            ? "Aceptar invitación y entrar"
+            : "Confirmar mi correo y entrar"}
       </button>
     </form>
   );

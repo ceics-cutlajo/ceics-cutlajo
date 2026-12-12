@@ -8,6 +8,8 @@
 import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { obtenerExpedienteCapitulo } from "./queries";
+import { EVENTO_MENORES } from "./seguimiento";
 import { esCorreoLibro } from "./correos";
 import { errorDeTextoNoImprimible } from "@/lib/pdf/oficio-base";
 import { BUCKET_LIBRO, NUMERO_CAPITULO_PRUEBA, LIMITE_PDF_CAPITULO_BYTES } from "./constantes";
@@ -341,6 +343,35 @@ export async function guardarCapituloAction(input: {
   return { ok: true };
 }
 
+/** Visto bueno de coordinación sobre el archivo corregido, sin emitir otra acta. */
+export async function validarMenoresAction(input: {
+  capituloId: string;
+  cierreId: string;
+  comprobado: boolean;
+}): Promise<ResultadoAccion> {
+  const c = await coordinador();
+  if (!c.ok) return c;
+  if (input?.comprobado !== true || !esUuid(input.capituloId)) {
+    return { ok: false, error: "Confirma que revisaste las correcciones." };
+  }
+  const expediente = await obtenerExpedienteCapitulo(input.capituloId);
+  const cierre = expediente?.menores;
+  if (!cierre?.corregida || cierre.id !== input.cierreId) {
+    return { ok: false, error: "El expediente cambió. Revisa el archivo vigente y los dictámenes." };
+  }
+  if (!cierre.aprobado) {
+    const { error } = await c.admin.from("libro_eventos").insert({
+      id: cierre.id, tipo: EVENTO_MENORES, capitulo_id: input.capituloId,
+      actor_email: c.u.email, detalle: cierre.detalle,
+    });
+    if (error && error.code !== "23505") {
+      return { ok: false, error: "No se pudo registrar la aprobación. Vuelve a intentarlo." };
+    }
+  }
+  refrescar();
+  return { ok: true };
+}
+
 /** Quita la versión más reciente de un capítulo si nadie la ha dictaminado. */
 export async function quitarVersionAction(input: {
   versionId: string;
@@ -357,7 +388,9 @@ export async function quitarVersionAction(input: {
     .maybeSingle();
   if (!version) return { ok: false, error: "Esa versión ya no existe." };
 
-  const [{ data: hermanas }, { data: usos }, { data: actas }] = await Promise.all([
+  const [cierres, { data: hermanas }, { data: usos }, { data: actas }] = await Promise.all([
+    admin.from("libro_eventos").select("detalle").eq("tipo", EVENTO_MENORES)
+      .eq("capitulo_id", version.capitulo_id),
     admin
       .from("libro_capitulo_versiones")
       .select("version")
@@ -371,6 +404,12 @@ export async function quitarVersionAction(input: {
       .eq("capitulo_id", version.capitulo_id)
       .eq("estado", "vigente"),
   ]);
+  if (cierres.error || !hermanas || !usos || !actas) {
+    return { ok: false, error: "No se pudo comprobar el expediente." };
+  }
+  if (cierres.data?.some(e => e.detalle?.version_corregida === version.id)) {
+    return { ok: false, error: "Debes conservar la versión que aprobó coordinación." };
+  }
   const certificada = ((actas ?? []) as Array<{ datos: unknown }>).some(
     (a) =>
       (a.datos as { capitulo?: { version_id?: string } } | null)?.capitulo

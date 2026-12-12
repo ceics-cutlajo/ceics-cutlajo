@@ -886,3 +886,14 @@ test("el correo de acceso lleva el enlace, no menciona al comité y escapa el HT
     assert.ok(!/CEICS|Comité de Ética/i.test(cuerpo), "no debe mencionar al comité");
   }
 });
+
+test("el enlace de la invitación explica cuándo se registra la aceptación", () => {
+  const opciones = { tituloObra: "Ejemplo ficticio", enlace: "https://example.test/confirmar?invitacion=1" };
+  const invitacion = construirCorreoAcceso({ ...opciones, invitacion: true });
+  assert.match(invitacion.asunto, /Invitación/);
+  for (const mensaje of [invitacion.html, invitacion.texto]) {
+    assert.match(mensaje, /Aceptar invitación y entrar/);
+    assert.ok(mensaje.includes(opciones.enlace));
+  }
+  assert.doesNotMatch(construirCorreoAcceso(opciones).html, /Aceptar invitación/);
+});

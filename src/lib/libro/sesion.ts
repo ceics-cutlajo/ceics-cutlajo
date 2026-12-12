@@ -24,7 +24,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { META_ACCESO } from "./constantes";
 import { esCentroAdicional, esCorreoLibro } from "./correos";
-import { tieneAsignacion } from "./invitacion";
+import { estadoInvitacion } from "./invitacion";
 import { leerCredencial, leerMarca, sesionDeConfianza } from "./confianza";
 import { RUTA_LIBRO } from "./rutas";
 import { componerNombre, nombreConGrado, normalizarCorreo } from "./reglas";
@@ -57,6 +57,7 @@ const COLUMNAS_PERFIL =
 
 type LecturaSesion = {
   usuario: UsuarioLibro | null;
+  requiereAceptar?: boolean;
   /**
    * Correo de una sesión de la plataforma que esta sección no acepta porque
    * no la abrió la sección con un enlace suyo.
@@ -99,7 +100,7 @@ const leerSesion = cache(async (): Promise<LecturaSesion> => {
 
   const admin = createAdminClient();
   const centro = esCentroAdicional(email);
-  const [cuenta, perfil, equipo, asignado] = await Promise.all([
+  const [cuenta, perfil, equipo, invitacion] = await Promise.all([
     centro ? null : admin
       .from("usuarios")
       .select("id, nombre, apellido_paterno, apellido_materno, codigo_udg")
@@ -111,13 +112,15 @@ const leerSesion = cache(async (): Promise<LecturaSesion> => {
       .eq("email", email)
       .maybeSingle(),
     admin.from("libro_equipo").select("email").eq("email", email).maybeSingle(),
-    centro ? tieneAsignacion(admin, email) : false,
+    estadoInvitacion(admin, email, user.id),
   ]);
 
   // Una sesión ya abierta pierde el acceso al retirar la última asignación.
-  if (centro && !equipo.data && !asignado) return SIN_SESION;
+  if (invitacion === "error") return SIN_SESION;
+  if (centro && !equipo.data && invitacion === "sin_asignacion") return SIN_SESION;
 
   return {
+    requiereAceptar: invitacion === "pendiente",
     usuario: {
       email,
       authId: user.id,
@@ -139,7 +142,14 @@ const leerSesion = cache(async (): Promise<LecturaSesion> => {
 
 /** Sesión actual en la sección del libro, o `null` si no hay (o no vale aquí). */
 export async function obtenerSesionLibro(): Promise<UsuarioLibro | null> {
-  return (await leerSesion()).usuario;
+  const sesion = await leerSesion();
+  return sesion.requiereAceptar ? null : sesion.usuario;
+}
+
+/** Acceso mínimo para confirmar una invitación con una sesión ya abierta. */
+export async function invitacionPendiente() {
+  const { requiereAceptar, usuario } = await leerSesion();
+  return requiereAceptar && usuario ? { email: usuario.email, authId: usuario.authId } : null;
 }
 
 /**
@@ -152,6 +162,7 @@ export async function correoPendienteDeEnlace(): Promise<string | null> {
 
 /** Para páginas: sin sesión, al acceso del libro. */
 export async function obtenerUsuarioLibro(): Promise<UsuarioLibro> {
+  if (await invitacionPendiente()) redirect(`${RUTA_LIBRO}/aceptar`);
   const u = await obtenerSesionLibro();
   if (!u) redirect(`${RUTA_LIBRO}/ingresar`);
   return u;

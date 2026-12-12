@@ -15,6 +15,7 @@ import { exigirCoordinador } from "@/lib/libro/sesion";
 import { ChipDictamen, ChipEstado, ChipNeutro } from "../../../../_ui/chips";
 import {
   AccionesRevisor,
+  AprobarMenores,
   AgregarRevisor,
   BotonEliminarCapitulo,
   BotonQuitarVersion,
@@ -33,7 +34,7 @@ export default async function ExpedienteCapituloPage({
   if (!esUuid(id)) notFound();
   const expediente = await obtenerExpedienteCapitulo(id);
   if (!expediente) notFound();
-  const { capitulo, versiones, revisiones } = expediente;
+  const { capitulo, versiones, revisiones, menores } = expediente;
 
   const observacionesPorRevision = new Map(
     await Promise.all(
@@ -80,6 +81,33 @@ export default async function ExpedienteCapituloPage({
         </Aviso>
       )}
 
+      {menores && (
+        <section className="card space-y-3 p-5 sm:p-6">
+          <h2 className="font-display text-lg font-semibold text-ink-900">
+            {menores.aprobado ? "Aprobado para publicación" : "Correcciones menores"}
+          </h2>
+          {menores.aprobado ? (
+            <p className="text-sm text-ink-700">
+              {menores.aprobado.correo} validó la versión {menores.corregida} el{" "}
+              {fechaHoraCorta(menores.aprobado.fecha)}. Se conservan las actas originales.
+            </p>
+          ) : (
+            <>
+              <p className="text-sm leading-relaxed text-ink-700">
+                Los dictámenes de la versión {menores.revisada} permiten que coordinación
+                verifique los ajustes sin pedir una segunda revisión.{" "}
+                {menores.corregida
+                  ? `Comprueba los cambios en la versión ${menores.corregida}.`
+                  : "Carga la versión corregida en «Archivo del capítulo» para poder validarla."}
+              </p>
+              {menores.corregida && (
+                <AprobarMenores key={menores.id} capituloId={id} cierreId={menores.id} />
+              )}
+            </>
+          )}
+        </section>
+      )}
+
       {/* Revisores */}
       <section className="card divide-y divide-ink-100">
         <div className="px-5 py-4 sm:px-6">
@@ -110,6 +138,11 @@ export default async function ExpedienteCapituloPage({
                   )}
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <ChipEstado estado={revisor.estado} />
+                    <span className="text-xs text-ink-600">
+                      {revisor.aceptadaAt
+                        ? `Invitación aceptada el ${fechaHoraCorta(revisor.aceptadaAt)}`
+                        : "Sin aceptación registrada"}
+                    </span>
                     {revisor.dictamen && <ChipDictamen dictamen={revisor.dictamen} />}
                     {revisor.nombre && !revisor.tieneFirma && (
                       <ChipNeutro alerta>Sin firma</ChipNeutro>
@@ -246,7 +279,7 @@ export default async function ExpedienteCapituloPage({
                 <ExternalLink aria-hidden="true" size={16} />
                 Abrir
               </a>
-              {i === 0 && <BotonQuitarVersion versionId={v.id} version={v.version} />}
+              {i === 0 && !menores?.aprobado && <BotonQuitarVersion versionId={v.id} version={v.version} />}
             </div>
           </div>
         ))}

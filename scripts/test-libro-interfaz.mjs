@@ -17,9 +17,27 @@ let usuario = {};
 const dobles = {
   "@/lib/libro/sesion": {
     obtenerUsuarioLibro: async () => usuario,
+    obtenerSesionLibro: async () => null,
+    invitacionPendiente: async () => ({ email: "prueba@cualtos.udg.mx" }),
     tienePerfil: (u) => !!u.perfil,
   },
   "@/lib/libro/revision-actions": {},
+  "@/lib/libro/acceso-actions": {
+    aceptarInvitacionAction() {},
+    salirLibroAction() {},
+  },
+  "@/lib/actas/formatos": { fechaLarga: () => "Fecha de prueba" },
+  "@/lib/libro/queries": {
+    obtenerActaPorHash: async () => ({
+      estado: "vigente",
+      folio: "RP/001",
+      hash_folio: "1010101010101010",
+      datos: {
+        capitulo: { numero: 1, titulo: "Texto ficticio" },
+        revisor: { nombre: "Nombre reservado" },
+      },
+    }),
+  },
   "@/components/ui/toast": { useToast: () => ({}) },
   "next/link": { __esModule: true, default: "a" },
   "next/navigation": { useRouter: () => ({}) },
@@ -78,9 +96,14 @@ const panel = (borradorInicial) =>
 test("bienvenida tras confirmar el enlace, guía por sección y siguiente paso según perfil", async () => {
   usuario = { esCoordinador: false };
   const nuevo = render(await bienvenida());
-  assert.match(nuevo, /<h1 class="[^"]*\btext-white\b[^"]*">Gracias por revisar esta obra<\/h1>/);
+  assert.match(
+    nuevo,
+    /<h1 class="[^"]*\btext-white\b[^"]*">Gracias por revisar esta obra<\/h1>/,
+  );
   assert.match(nuevo, /Comunicación Científica/);
   assert.match(nuevo, /revisor externo/);
+  assert.match(nuevo, /El PDF puede incluir los nombres de los autores/);
+  assert.match(nuevo, /no verán tu identidad ni tu dictamen/);
   assert.match(nuevo, /href="\/libro_IC_DRCBE\/mis-datos"/);
   assert.doesNotMatch(nuevo, /\/coordinacion/);
   assert.equal(nuevo.match(/<details/g).length, 9);
@@ -140,4 +163,77 @@ test("ambos enlaces de consulta y de descarga, con compatibilidad para actas ant
   assert.match(docs(true), /tipo=editorial&amp;descargar=1/);
   assert.equal(docs(false).match(/href=/g).length, 2);
   assert.doesNotMatch(docs(false), /tipo=editorial/);
+});
+
+test("solo la primera invitación muestra la declaración y el botón de aceptar", async () => {
+  const confirmar = cargar(base + "/(publico)/confirmar/page").default;
+  const sesion = cargar(base + "/(publico)/aceptar/page").default;
+  const enlace = { token_hash: "ficticio", k: "sello", type: "magiclink" };
+  const normal = render(
+    await confirmar({ searchParams: Promise.resolve(enlace) }),
+  );
+  assert.match(normal, /Confirmar mi correo y entrar/);
+  assert.doesNotMatch(normal, /Aceptar invitación/);
+  const primera = render(
+    await confirmar({
+      searchParams: Promise.resolve({ ...enlace, invitacion: "1" }),
+    }),
+  );
+  const abierta = render(await sesion({ searchParams: Promise.resolve({}) }));
+  for (const html of [primera, abierta]) {
+    assert.match(html, /Acepto participar/);
+    assert.match(html, /confidencialidad/);
+    assert.match(html, /Aceptar invitación y entrar/);
+    assert.match(html, /name="aceptar" value="si"/);
+  }
+  assert.match(abierta, /Salir sin aceptar/);
+});
+
+test("el QR permite cotejar el acta sin publicar la identidad del revisor", async () => {
+  const verificar = cargar(base + "/(publico)/v/[hash]/page").default;
+  const html = render(
+    await verificar({ params: Promise.resolve({ hash: "1010101010101010" }) }),
+  );
+  assert.match(html, /Acta auténtica y vigente/);
+  assert.match(html, /RP\/001/);
+  assert.doesNotMatch(html, /Nombre reservado/);
+});
+
+test("la carga permite PDF con autoría y conserva sus bytes", async () => {
+  const { PDFDocument } = require("pdf-lib");
+  const pdf = await PDFDocument.create();
+  pdf.setAuthor("Autora ficticia");
+  pdf.addPage();
+  const archivo = new File([await pdf.save()], "Cap 01 - Prueba.pdf", {
+    type: "application/pdf",
+  });
+  let recibido;
+  dobles["@/lib/supabase/client"] = {
+    createClient: () => ({
+      storage: {
+        from: () => ({
+          async uploadToSignedUrl(_ruta, _token, blob) {
+            recibido = await blob.arrayBuffer();
+            return { error: null };
+          },
+        }),
+      },
+    }),
+  };
+  dobles["@/lib/libro/coordinacion-actions"] = {
+    prepararSubidaAction: async () => ({ ok: true, data: { version: 1 } }),
+    confirmarSubidaAction: async () => ({ ok: true, data: { version: 1 } }),
+  };
+  const { subirPdfCapitulo } = cargar(base + "/_ui/subir-pdf");
+  const resultado = await subirPdfCapitulo({
+    archivo,
+    numero: 1,
+    titulo: "Prueba",
+  });
+  assert.equal(resultado.ok, true);
+  assert.deepEqual(recibido, await archivo.arrayBuffer());
+  assert.equal(
+    (await PDFDocument.load(recibido)).getAuthor(),
+    "Autora ficticia",
+  );
 });

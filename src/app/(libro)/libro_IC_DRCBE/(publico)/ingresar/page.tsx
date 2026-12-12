@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation";
-import { destinoSeguroLibro } from "@/lib/libro/rutas";
+import { destinoSeguroLibro, RUTA_LIBRO } from "@/lib/libro/rutas";
 import {
   correoPendienteDeEnlace,
+  invitacionPendiente,
   obtenerSesionLibro,
 } from "@/lib/libro/sesion";
 import { FormularioAcceso } from "./formulario-acceso";
@@ -18,6 +19,7 @@ export default async function IngresarPage({
     obtenerSesionLibro(),
     correoPendienteDeEnlace(),
   ]);
+  if (await invitacionPendiente()) redirect(`${RUTA_LIBRO}/aceptar`);
   if (sesion) redirect(destinoSeguroLibro(sp.redirect));
 
   // Quien ya tiene sesión en la plataforma, pero no una abierta por esta

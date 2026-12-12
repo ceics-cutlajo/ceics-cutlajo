@@ -148,6 +148,8 @@ function acciones() {
     ...libro("sesion"),
     ...libro("revision-actions"),
     ...libro("queries"),
+    ...libro("seguimiento"),
+    ...libro("invitacion"),
     archivo: cargar(
       "src/app/(libro)/libro_IC_DRCBE/(privado)/archivo/acta/[id]/route.ts",
     ).GET,
@@ -171,8 +173,11 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
   await simular(BASE + "/test/reset?esquema=con029");
   const a = acciones();
   const pedir = (email) => a.solicitarEnlaceAction(formulario({ email }));
-  const confirmar = () =>
-    a.confirmarAccesoAction(new URL(a.buzon.at(-1).enlace).searchParams);
+  const confirmar = () => {
+    const campos = new URL(a.buzon.at(-1).enlace).searchParams;
+    if (campos.get("invitacion") === "1") campos.set("aceptar", "si");
+    return a.confirmarAccesoAction(campos);
+  };
   const entrar = async (email) => {
     const navegador = a.cambiar();
     assert.deepEqual(await pedir(email), { ok: true });
@@ -264,7 +269,34 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
     "perfil estable, firma y acceso limitado a su propio capítulo",
     async () => {
       fixture.libro_config[0].registro_abierto = false;
+      const aceptaciones = () =>
+        fixture.libro_eventos.filter((e) => e.tipo === a.EVENTO_ACEPTACION);
+      assert.equal(aceptaciones().length, 0);
       sesionRevisor = await entrar(revisor);
+      assert.equal(
+        new URL(a.buzon.at(-1).enlace).searchParams.get("invitacion"),
+        "1",
+      );
+      assert.equal(aceptaciones().length, 1);
+      assert.equal(aceptaciones()[0].actor_email, revisor);
+      assert.equal(
+        aceptaciones()[0].detalle.declaracion,
+        a.DECLARACION_INVITACION,
+      );
+      const sesion = await a.obtenerSesionLibro();
+      assert.equal(
+        await a.aceptarInvitacion(a.admin, revisor, sesion.authId),
+        true,
+      );
+      assert.equal(aceptaciones().length, 1);
+      assert.equal(
+        await a.estadoInvitacion(a.admin, revisor, randomUUID()),
+        "pendiente",
+      );
+      assert.equal(
+        await a.estadoInvitacion(a.admin, revisor, sesion.authId),
+        "aceptada",
+      );
       assert.equal((await a.guardarMisDatosAction(datos)).ok, true);
       const u = await a.obtenerSesionLibro();
       assert.ok(u.usuarioId && u.perfil);
@@ -431,6 +463,120 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
     },
   );
   await t.test(
+    "solo coordinación cierra correcciones menores sobre otro PDF con dos actas vigentes",
+    async () => {
+      const obtener = async () =>
+        (await a.obtenerExpedienteCapitulo(capituloId)).menores;
+      a.cambiar(coordinacion);
+      assert.equal(await obtener(), null);
+      const previa = fixture.libro_revisiones[0];
+      const acta = fixture.libro_actas[0];
+      const asignacion = {
+        ...fixture.libro_asignaciones[0],
+        id: randomUUID(),
+        revisor_email: otra,
+      };
+      const revision = {
+        ...previa,
+        id: randomUUID(),
+        asignacion_id: asignacion.id,
+        revisor_usuario_id: randomUUID(),
+        dictamen: "aprobado",
+      };
+      const segunda = {
+        ...acta,
+        id: randomUUID(),
+        revision_id: revision.id,
+        folio: "FICTICIO",
+      };
+      const version = {
+        ...fixture.libro_capitulo_versiones[0],
+        id: randomUUID(),
+        version: 2,
+      };
+      fixture.libro_asignaciones.push(asignacion);
+      assert.equal(await obtener(), null);
+      fixture.libro_revisiones.push(revision);
+      assert.equal(await obtener(), null);
+      fixture.libro_actas.push(segunda);
+      const sinPdf = await obtener();
+      assert.equal(sinPdf.corregida, null);
+      const validar = (cierreId, comprobado = true) =>
+        a.validarMenoresAction({ capituloId, cierreId, comprobado });
+      assert.equal((await validar(sinPdf.id)).ok, false);
+      fixture.libro_capitulo_versiones.push(version);
+      const listo = await obtener();
+      assert.equal(listo.corregida, 2);
+      assert.equal((await validar(sinPdf.id)).ok, false);
+      assert.equal((await validar(listo.id, false)).ok, false);
+      for (const dictamen of ["no_publicable", "aprobado_obs_mayores"]) {
+        revision.dictamen = dictamen;
+        assert.equal((await validar(listo.id)).ok, false);
+      }
+      revision.dictamen = "aprobado";
+      revision.version_id = version.id;
+      assert.equal(await obtener(), null);
+      revision.version_id = versionId;
+      a.cambiar(sesionRevisor);
+      assert.equal((await validar(listo.id)).ok, false);
+      assert.equal((await archivo(segunda.id)).status, 403);
+      assert.equal((await archivo(segunda.id, "?tipo=editorial")).status, 403);
+      fixture.libro_capitulos[0].autores = "Autor reservado";
+      const propios = await a.listarMisCapitulos(await a.obtenerSesionLibro());
+      assert.equal(propios.length, 1);
+      assert.ok(!JSON.stringify(propios).includes(otra));
+      assert.ok(!JSON.stringify(propios).includes("Autor reservado"));
+      assert.deepEqual(Object.keys(propios[0].capitulo).sort(), [
+        "id",
+        "numero",
+        "titulo",
+        "version",
+      ]);
+      a.cambiar(coordinacion);
+      assert.equal((await validar(listo.id)).ok, true);
+      assert.equal((await validar(listo.id)).ok, true);
+      assert.equal(
+        fixture.libro_eventos.filter((e) => e.tipo === a.EVENTO_MENORES).length,
+        1,
+      );
+      assert.equal(
+        (await obtener()).aprobado.correo,
+        fixture.libro_equipo[0].email,
+      );
+      assert.equal(
+        (await a.quitarVersionAction({ versionId: version.id })).ok,
+        false,
+      );
+      const fila = (await a.obtenerTablero()).filas.find(
+        (f) => f.capitulo.id === capituloId,
+      );
+      assert.ok(fila.menores.aprobado);
+      assert.ok(fila.revisores.find((r) => r.email === revisor).aceptadaAt);
+      const constancias = a.revisionesParaConstancias([
+        fila,
+        { ...fila, capitulo: { numero: 999 } },
+      ]);
+      assert.equal(constancias.length, 2);
+      assert.ok(
+        constancias.every((p) => p.total === 1 && p.emitidas.length === 1),
+      );
+      segunda.estado = "anulada";
+      assert.equal(await obtener(), null);
+      const pendientes = a.revisionesParaConstancias(
+        (await a.obtenerTablero()).filas,
+      );
+      assert.equal(pendientes.length, 1);
+      segunda.estado = "vigente";
+      segunda.id = randomUUID();
+      assert.equal((await obtener()).aprobado, null);
+      fixture.libro_capitulo_versiones.pop();
+      fixture.libro_actas.pop();
+      fixture.libro_revisiones.pop();
+      fixture.libro_asignaciones.pop();
+      a.cambiar(sesionRevisor);
+    },
+  );
+  await t.test(
     "reabrir anula ambos documentos, conserva respuestas y requiere ratificar la declaración",
     async () => {
       a.cambiar(coordinacion);
@@ -513,6 +659,54 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
       assert.ok(
         fixture.usuario_roles.some(
           (r) => r.usuario_id === u.usuarioId && r.rol === "investigador",
+        ),
+      );
+    },
+  );
+  await t.test(
+    "la sesión previa espera la aceptación y no permite firmar por otra cuenta",
+    async () => {
+      const email = "local.ficticio@academicos.udg.mx";
+      assert.equal((await a.obtenerSesionLibro()).email, email);
+      fixture.libro_asignaciones.push({
+        id: randomUUID(),
+        revisor_email: email,
+        activa: true,
+        capitulo_id: capituloId,
+      });
+      assert.equal(await a.obtenerSesionLibro(), null);
+      await assert.rejects(a.obtenerUsuarioLibro, /aceptar$/);
+      assert.equal((await a.guardarMisDatosAction(datos)).ok, false);
+      const aceptar = (correo, valor) =>
+        a.aceptarInvitacionAction(formulario({ correo, aceptar: valor }));
+      await assert.rejects(aceptar(revisor, "si"), /redirección/);
+      await assert.rejects(aceptar(email, "no"), /aceptar$/);
+      assert.equal(await a.obtenerSesionLibro(), null);
+      await assert.rejects(aceptar(email, "si"), /bienvenida$/);
+      assert.equal((await a.obtenerSesionLibro()).email, email);
+      assert.equal(await a.invitacionPendiente(), null);
+    },
+  );
+  await t.test(
+    "omitir la invitación del enlace no abre el capítulo ni registra aceptación",
+    async () => {
+      const email = "otro.ficticio@cualtos.udg.mx";
+      fixture.libro_asignaciones.push({
+        id: randomUUID(),
+        revisor_email: email,
+        activa: true,
+        capitulo_id: capituloId,
+      });
+      a.cambiar();
+      await pedir(email);
+      const campos = new URL(a.buzon.at(-1).enlace).searchParams;
+      assert.equal(campos.get("invitacion"), "1");
+      campos.delete("invitacion");
+      await assert.rejects(a.confirmarAccesoAction(campos), /aceptar$/);
+      assert.equal(await a.obtenerSesionLibro(), null);
+      assert.ok(
+        !fixture.libro_eventos.some(
+          (e) => e.actor_email === email && e.tipo === a.EVENTO_ACEPTACION,
         ),
       );
     },

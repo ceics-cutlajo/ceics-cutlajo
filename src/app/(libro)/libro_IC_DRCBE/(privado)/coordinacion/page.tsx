@@ -4,6 +4,8 @@ import { FileText, Upload } from "lucide-react";
 import { Aviso } from "@/components/ui/aviso";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { DICTAMENES, DICTAMEN_CORTO } from "@/lib/libro/constantes";
+import { revisionesParaConstancias } from "@/lib/libro/seguimiento";
+import { fechaCorta } from "@/lib/libro/fechas";
 import { obtenerTablero, type FilaTablero } from "@/lib/libro/queries";
 import { RUTA_LIBRO } from "@/lib/libro/rutas";
 import { exigirCoordinador } from "@/lib/libro/sesion";
@@ -12,7 +14,7 @@ import { ChipDictamen, ChipEstado, ChipNeutro } from "../../_ui/chips";
 const FILTROS = [
   { clave: "todos", texto: "Todos" },
   { clave: "pendientes", texto: "Con revisión pendiente" },
-  { clave: "completos", texto: "Completos" },
+  { clave: "completos", texto: "Con todos los dictámenes" },
   { clave: "sin-revisores", texto: "Sin revisor" },
   { clave: "sin-archivo", texto: "Sin archivo" },
 ] as const;
@@ -77,6 +79,7 @@ export default async function TableroPage({
   const filtro: Filtro =
     FILTROS.find((f) => f.clave === sp.ver)?.clave ?? "todos";
   const visibles = filas.filter((f) => cumple(f, filtro));
+  const constancias = revisionesParaConstancias(filas);
   const porAtender = resumen.pendientes + resumen.enBorrador + resumen.sinRegistro;
 
   return (
@@ -128,7 +131,7 @@ export default async function TableroPage({
               }
             />
             <Indicador
-              titulo="Capítulos completos"
+              titulo="Capítulos con dictámenes completos"
               valor={
                 <>
                   {resumen.capitulosCompletos}
@@ -154,6 +157,33 @@ export default async function TableroPage({
               ).join(" · ")}
             />
           </div>
+
+          {constancias.length > 0 && (
+            <details className="card p-5">
+              <summary className="cursor-pointer font-semibold text-navy-700">
+                Revisiones para constancias ({constancias.length})
+              </summary>
+              <p className="mt-2 text-sm text-ink-600">
+                Relación por revisor con actas vigentes. Se excluye el capítulo de prueba.
+              </p>
+              <div className="mt-3 divide-y divide-ink-100">
+                {constancias.map(p => (
+                  <details key={p.email} className="py-2 text-sm text-ink-800">
+                    <summary className="cursor-pointer font-medium">
+                      {p.nombre} · {p.emitidas.length} de {p.total} revisiones
+                    </summary>
+                    <ul className="mt-2 space-y-1 pl-4">
+                      {p.emitidas.map(r => (
+                        <li key={r.folio}>
+                          Cap. {r.numero} · {r.titulo} · {r.folio} · {fechaCorta(r.fecha)}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                ))}
+              </div>
+            </details>
+          )}
 
           {(resumen.sinArchivo > 0 || resumen.sinRevisores > 0) && (
             <div>
@@ -220,7 +250,7 @@ export default async function TableroPage({
                       </td>
                     </tr>
                   )}
-                  {visibles.map(({ capitulo, revisores }) => (
+                  {visibles.map(({ capitulo, revisores, menores }) => (
                     <tr key={capitulo.id} className="align-top">
                       <td className="px-4 py-3 font-display text-lg font-bold text-ink-700">
                         {capitulo.numero}
@@ -238,6 +268,12 @@ export default async function TableroPage({
                           ) : (
                             <ChipNeutro alerta>Sin archivo</ChipNeutro>
                           )}
+                          {menores && (
+                            <ChipNeutro alerta={!menores.aprobado}>
+                              {menores.aprobado ? "Aprobado para publicación" :
+                                menores.corregida ? "Validar correcciones" : "Falta versión corregida"}
+                            </ChipNeutro>
+                          )}
                         </div>
                       </td>
                       <td className="px-4 py-3">
@@ -254,6 +290,7 @@ export default async function TableroPage({
                                   {r.nombre ?? r.email}
                                 </span>
                                 <ChipEstado estado={r.estado} />
+                                {r.aceptadaAt && <ChipNeutro>Invitación aceptada</ChipNeutro>}
                                 {r.dictamen && <ChipDictamen dictamen={r.dictamen} />}
                                 {r.acta && (
                                   <Documentos id={r.acta.id} folio={r.acta.folio} editorial={r.acta.editorial} compacto />

@@ -15,7 +15,8 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { correoLibroSchema } from "./correos";
-import { admiteAccesoLibro } from "./invitacion";
+import { aceptarInvitacion, admiteAccesoLibro, estadoInvitacion } from "./invitacion";
+import { invitacionPendiente } from "./sesion";
 import {
   CORREO_ACCESO_MAX_POR_PERSONA_DIA,
   CORREO_ACCESO_PAUSA_S,
@@ -212,14 +213,19 @@ export async function solicitarEnlaceAction(
   // El sello acompaña al enlace: `/confirmar` solo canjea los que llevan el
   // de este servidor, es decir, los que la sección generó y envió, y solo
   // da por buena la sesión si es de esta cuenta y con este correo.
+  const estado = await estadoInvitacion(admin, email, cuenta.id);
+  if (estado === "error") return { ok: false, error: noSePudo };
+  const invitacion = estado === "pendiente";
   const enlace =
     `${urlBase()}${RUTA_LIBRO}/confirmar` +
     `?token_hash=${encodeURIComponent(propiedades.hashed_token)}` +
     `&type=${encodeURIComponent(tipo)}` +
-    `&k=${selloDeEnlace(propiedades.hashed_token, cuenta.id, normalizarCorreo(cuenta.email))}`;
+    `&k=${selloDeEnlace(propiedades.hashed_token, cuenta.id, normalizarCorreo(cuenta.email))}` +
+    (invitacion ? "&invitacion=1" : "");
 
   const envio = await enviarCorreoAcceso({
     para: email,
+    invitacion,
     enlace,
     tituloObra: config.titulo_obra,
   });
@@ -317,6 +323,26 @@ export async function confirmarAccesoAction(
     };
   }
 
+  const admin = createAdminClient();
+  const estado = await estadoInvitacion(admin, correo, data.user.id);
+  revalidatePath(RUTA_LIBRO, "layout");
+  if (estado === "error") redirect(`${RUTA_LIBRO}/aceptar?error=1`);
+  if (estado === "pendiente") {
+    if (formData.get("aceptar") !== "si") redirect(`${RUTA_LIBRO}/aceptar`);
+    if (!(await aceptarInvitacion(admin, correo, data.user.id))) {
+      redirect(`${RUTA_LIBRO}/aceptar?error=1`);
+    }
+  }
+  redirect(`${RUTA_LIBRO}/bienvenida`);
+}
+
+export async function aceptarInvitacionAction(datos: FormData): Promise<void> {
+  const pendiente = await invitacionPendiente();
+  if (!pendiente || datos.get("correo") !== pendiente.email) redirect(RUTA_LIBRO);
+  if (datos.get("aceptar") !== "si") redirect(`${RUTA_LIBRO}/aceptar`);
+  if (!(await aceptarInvitacion(createAdminClient(), pendiente.email, pendiente.authId))) {
+    redirect(`${RUTA_LIBRO}/aceptar?error=1`);
+  }
   revalidatePath(RUTA_LIBRO, "layout");
   redirect(`${RUTA_LIBRO}/bienvenida`);
 }

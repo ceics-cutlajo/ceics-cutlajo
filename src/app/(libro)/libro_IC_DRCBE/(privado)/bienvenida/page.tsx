@@ -217,6 +217,12 @@ export default async function Bienvenida() {
             coordinación antes de continuar.
           </li>
           <li>
+            El PDF puede incluir los nombres de los autores. Trabaja de forma
+            independiente y mantén el capítulo en confidencialidad. Los demás
+            revisores no verán tu identidad ni tu dictamen. Evita incluir datos
+            que te identifiquen en tus observaciones.
+          </li>
+          <li>
             Evalúa el contenido, su claridad y su aplicación en México.
             Distingue el registro sanitario de la disponibilidad institucional.
             Antes de señalar una omisión, consulta las remisiones.
@@ -226,6 +232,11 @@ export default async function Bienvenida() {
             sección o figura. Para las correcciones clínicas incluye PMID, DOI o
             una fuente oficial. Conserva la estructura pedagógica y señala los
             problemas de diseño sin redibujar las figuras.
+          </li>
+          <li>
+            Si recomiendas publicar con correcciones menores, especifica qué
+            debe cambiar. Cuando los dictámenes solo requieran esos ajustes,
+            coordinación verificará la versión corregida sin solicitar otra revisión.
           </li>
           <li>
             Completa los criterios editoriales y justifica tu decisión. Al
