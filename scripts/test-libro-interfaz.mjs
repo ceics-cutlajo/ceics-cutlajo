@@ -78,6 +78,7 @@ const panel = (borradorInicial) =>
 test("bienvenida tras confirmar el enlace, guía por sección y siguiente paso según perfil", async () => {
   usuario = { esCoordinador: false };
   const nuevo = render(await bienvenida());
+  assert.match(nuevo, /<h1 class="[^"]*\btext-white\b[^"]*">Gracias por revisar esta obra<\/h1>/);
   assert.match(nuevo, /Comunicación Científica/);
   assert.match(nuevo, /revisor externo/);
   assert.match(nuevo, /href="\/libro_IC_DRCBE\/mis-datos"/);

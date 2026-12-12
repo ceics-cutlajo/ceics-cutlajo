@@ -89,7 +89,7 @@ export default async function Bienvenida() {
         <p className="text-xs font-semibold uppercase tracking-[0.17em] text-navy-100">
           Revisión externa por pares
         </p>
-        <h1 className="mt-3 font-display text-3xl font-bold leading-tight sm:text-4xl">
+        <h1 className="mt-3 font-display text-3xl font-bold leading-tight text-white sm:text-4xl">
           Gracias por revisar esta obra
         </h1>
         <p className="mt-4 max-w-3xl leading-7 text-white">
