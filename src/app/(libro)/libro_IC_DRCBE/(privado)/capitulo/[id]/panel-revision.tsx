@@ -8,8 +8,9 @@
  * escribir) y con el botón. Emitir pide confirmación: genera el acta con la
  * firma del revisor y ya no admite cambios.
  */
-import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { EditorFirma } from "../../mis-datos/editor-firma";
+import { ConfirmarFirma } from "./confirmar-firma";
 import { EvaluacionEditorial } from "./evaluacion-editorial";
 import { DECISION_CC, faltaCC } from "@/lib/libro/editorial";
 import { useRouter } from "next/navigation";
@@ -56,7 +57,7 @@ export function PanelRevision({
   numero,
   borradorInicial,
   declaracion,
-  tieneFirma,
+  firmante,
   hayArchivo,
   versionId,
 }: {
@@ -65,13 +66,18 @@ export function PanelRevision({
   borradorInicial: BorradorRevision;
   /** Texto que el revisor acepta al emitir; vacío = no se pide. */
   declaracion: string;
-  tieneFirma: boolean;
+  firmante: {
+    nombre: string;
+    codigoUdg: string;
+    firmaActualizadaAt: string | null;
+  };
   hayArchivo: boolean;
   /** Versión más reciente del archivo del capítulo (`null` si aún no hay). */
   versionId: string | null;
 }) {
   const toast = useToast();
   const router = useRouter();
+  const tieneFirma = !!firmante.firmaActualizadaAt;
   const [b, setB] = useState<BorradorRevision>(borradorInicial);
   const [guardado, setGuardado] = useState<Guardado>("limpio");
   const [aviso, setAviso] = useState<string | null>(null);
@@ -201,7 +207,7 @@ export function PanelRevision({
     setConfirmando(true);
   }
 
-  async function emitir() {
+  async function emitir(firmaConfirmada: string) {
     setEmitiendo(true);
     setError(null);
     if (temporizador.current) {
@@ -212,6 +218,7 @@ export function PanelRevision({
     const r = await emitirRevisionAction({
       capituloId,
       versionId: versionAbierta ?? "",
+      firmaConfirmada,
       borrador: actual.current,
     }).catch(() => ({
       ok: false as const,
@@ -482,62 +489,51 @@ export function PanelRevision({
           </Aviso>
         )}
         {!tieneFirma && (
-          <Aviso
-            tono="aviso"
-            titulo="Falta tu firma"
-            acciones={
-              <Link href={`${RUTA_LIBRO}/mis-datos`} className="btn-secondary">
-                Subir mi firma
-              </Link>
-            }
-          >
-            Tu borrador se conserva. Para emitir la revisión sube antes la
-            imagen de tu firma.
-          </Aviso>
+          <div className="space-y-3">
+            <Aviso tono="aviso" titulo="Falta tu firma">
+              Puedes guardar tu borrador. Para emitir la revisión, sube tu firma
+              y comprueba cómo se verá en el acta.
+            </Aviso>
+            <EditorFirma {...firmante} />
+          </div>
         )}
 
-        {confirmando ? (
-          <Aviso
-            tono="aviso"
-            titulo={`¿Emitir tu revisión del capítulo ${numero}?`}
-            acciones={
-              <>
-                <button
-                  type="button"
-                  onClick={emitir}
-                  disabled={emitiendo}
-                  aria-busy={emitiendo}
-                  className="btn-primary"
-                >
-                  {emitiendo && <Spinner />}
-                  {emitiendo ? "Generando documentos…" : "Sí, emitir y firmar"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmando(false)}
-                  disabled={emitiendo}
-                  className="btn-secondary"
-                >
-                  Todavía no
-                </button>
-              </>
-            }
-          >
-            Acta UDG ·{" "}
-            <strong>{b.dictamen ? DICTAMEN_OPCION[b.dictamen] : "—"}</strong>
-            {" · "}
-            {escritas.length === 0
-              ? "sin observaciones"
-              : `${escritas.length} ${escritas.length === 1 ? "observación" : "observaciones"}`}
-            .<br />
-            Comunicación Científica ·{" "}
-            <strong>{b.dictamen && DECISION_CC[b.dictamen]}</strong> · Valor
-            académico {b.editorial.valor}/10.
-            <br />
-            Se guardarán el acta UDG con tu firma y el dictamen editorial sin
-            datos de identificación. Una vez emitidos, la coordinación podrá
-            consultarlos y solo ella podrá reabrir tu revisión.
-          </Aviso>
+        {confirmando && tieneFirma && hayArchivo && !hayVersionNueva ? (
+          <>
+            <Aviso
+              tono="aviso"
+              titulo={`¿Emitir tu revisión del capítulo ${numero}?`}
+            >
+              Acta UDG ·{" "}
+              <strong>{b.dictamen ? DICTAMEN_OPCION[b.dictamen] : "—"}</strong>
+              {" · "}
+              {escritas.length === 0
+                ? "sin observaciones"
+                : `${escritas.length} ${escritas.length === 1 ? "observación" : "observaciones"}`}
+              .<br />
+              Comunicación Científica ·{" "}
+              <strong>{b.dictamen && DECISION_CC[b.dictamen]}</strong> · Valor
+              académico {b.editorial.valor}/10.
+              <br />
+              El dictamen editorial se guarda sin datos de identificación. Una
+              vez emitidos los documentos, solo la coordinación podrá reabrir tu
+              revisión.
+            </Aviso>
+            <EditorFirma
+              {...firmante}
+              vistaVigente={(cambiarFoto) => (
+                <ConfirmarFirma
+                  key={firmante.firmaActualizadaAt}
+                  nombre={firmante.nombre}
+                  codigoUdg={firmante.codigoUdg}
+                  cambiarFoto={cambiarFoto}
+                  confirmar={emitir}
+                  cancelar={() => setConfirmando(false)}
+                  emitiendo={emitiendo}
+                />
+              )}
+            />
+          </>
         ) : (
           <div className="flex flex-wrap items-center gap-3">
             <button

@@ -94,21 +94,25 @@ async function prepararFirma(
 }
 
 /** Cómo se verá al final del acta. */
-function VistaActa({
+export function VistaActa({
   src,
   nombre,
   codigoUdg,
+  onLoad,
+  onError,
 }: {
   src: string | null;
   nombre: string;
   codigoUdg: string;
+  onLoad?: () => void;
+  onError?: () => void;
 }) {
   return (
     <div className="rounded-md border border-ink-200 bg-white px-6 pb-5 pt-4 text-center">
       <div className="flex h-28 items-end justify-center">
         {src ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={src} alt="Tu firma" className="max-h-28 max-w-full object-contain" />
+          <img src={src} alt="Tu firma" onLoad={onLoad} onError={onError} className="max-h-28 max-w-full object-contain" />
         ) : (
           <span className="pb-3 text-sm text-ink-400">Aquí irá tu firma</span>
         )}
@@ -125,11 +129,14 @@ export function EditorFirma({
   nombre,
   codigoUdg,
   firmaActualizadaAt,
+  vistaVigente,
 }: {
   nombre: string;
   codigoUdg: string;
   /** Cuándo se guardó la firma vigente; `null` si aún no hay. */
   firmaActualizadaAt: string | null;
+  /** En el capítulo se puede cambiar de foto sin salir del borrador. */
+  vistaVigente?: (cambiarFoto: () => void) => React.ReactNode;
 }) {
   const toast = useToast();
   const entrada = useRef<HTMLInputElement>(null);
@@ -169,7 +176,10 @@ export function EditorFirma({
     const datos = new FormData();
     datos.set("firma", nueva.blob, "firma.png");
     datos.set("consentimiento", consiente ? "si" : "no");
-    const r = await subirFirmaAction(datos);
+    const r = await subirFirmaAction(datos).catch(() => ({
+      ok: false as const,
+      error: "No se pudo guardar la firma. Comprueba tu conexión e inténtalo de nuevo.",
+    }));
     setGuardando(false);
     if (r.ok) {
       setNueva(null);
@@ -183,8 +193,34 @@ export function EditorFirma({
     ? `${RUTA_LIBRO}/archivo/firma?t=${encodeURIComponent(firmaActualizadaAt)}`
     : null;
 
+  const selector = (
+    <input
+      ref={entrada}
+      type="file"
+      accept="image/*"
+      hidden
+      aria-label="Foto de la firma"
+      onChange={elegir}
+      disabled={procesando || guardando}
+    />
+  );
+
+  if (vistaVigente && !nueva) {
+    return (
+      <>
+        {selector}
+        {error && <Aviso tono="error">{error}</Aviso>}
+        {procesando ? (
+          <p role="status">Preparando la imagen…</p>
+        ) : (
+          vistaVigente(() => entrada.current?.click())
+        )}
+      </>
+    );
+  }
+
   return (
-    <section className="card space-y-5 p-6">
+    <section className={vistaVigente ? "space-y-4" : "card space-y-5 p-6"}>
       <div>
         <h2 className="font-display text-lg font-semibold text-ink-900">Mi firma</h2>
         <p className="mt-0.5 text-sm leading-relaxed text-ink-500">
@@ -196,7 +232,7 @@ export function EditorFirma({
 
       {error && <Aviso tono="error">{error}</Aviso>}
 
-      <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+      <div className={vistaVigente ? "space-y-4" : "grid grid-cols-1 gap-5 md:grid-cols-2"}>
         <div>
           <p className="mb-2 text-xs uppercase tracking-wider text-ink-500">
             {nueva
@@ -209,14 +245,7 @@ export function EditorFirma({
         </div>
 
         <div className="space-y-4">
-          <input
-            ref={entrada}
-            type="file"
-            accept="image/*"
-            className="sr-only"
-            aria-label="Foto de la firma"
-            onChange={elegir}
-          />
+          {selector}
           {nueva ? (
             <>
               <label className="flex items-start gap-3 text-sm leading-relaxed text-ink-700">
@@ -236,7 +265,7 @@ export function EditorFirma({
                 <button
                   type="button"
                   onClick={guardar}
-                  disabled={!consiente || guardando}
+                  disabled={!consiente || guardando || procesando}
                   aria-busy={guardando}
                   className="btn-primary"
                 >
@@ -253,8 +282,8 @@ export function EditorFirma({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setNueva(null)}
-                  disabled={guardando}
+                  onClick={() => { setNueva(null); setError(null); }}
+                  disabled={guardando || procesando}
                   className="btn-ghost"
                 >
                   Cancelar

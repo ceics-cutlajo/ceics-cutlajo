@@ -22,6 +22,7 @@ const dobles = {
     tienePerfil: (u) => !!u.perfil,
   },
   "@/lib/libro/revision-actions": {},
+  "@/lib/libro/perfil-actions": {},
   "@/lib/libro/acceso-actions": {
     aceptarInvitacionAction() {},
     salirLibroAction() {},
@@ -81,14 +82,19 @@ const { PanelRevision } = cargar(
 const { Documentos } = cargar(base + "/_ui/documentos");
 const { BORRADOR_VACIO } = cargar(raiz + "/lib/libro/reglas");
 const { PREGUNTAS_CC, ABIERTAS_CC } = cargar(raiz + "/lib/libro/editorial");
-const panel = (borradorInicial) =>
+const firmante = {
+  nombre: "Revisor de prueba",
+  codigoUdg: "1234567",
+  firmaActualizadaAt: "2026-12-12T12:00:00Z",
+};
+const panel = (borradorInicial, perfil = firmante) =>
   render(
     h(PanelRevision, {
       capituloId: "prueba",
       numero: 999,
       borradorInicial,
       declaracion: "Declaración ficticia",
-      tieneFirma: true,
+      firmante: perfil,
       hayArchivo: true,
       versionId: "version-ficticia",
     }),
@@ -155,6 +161,45 @@ test("formulario completo, sin puntuación ni respuestas preseleccionadas y con 
       path.join(process.env.CEICS_MUESTRAS, "formulario.fragment"),
       inicio,
     );
+});
+test("la primera carga se ofrece en el capítulo y la firma guardada solo se pide al confirmar", () => {
+  const sinFirma = panel(BORRADOR_VACIO, {
+    ...firmante,
+    firmaActualizadaAt: null,
+  });
+  assert.match(sinFirma, /Falta tu firma/);
+  assert.match(sinFirma, /Elegir la foto de mi firma/);
+  assert.match(
+    sinFirma,
+    /disabled=""[^>]*>Emitir revisión y generar ambos PDF/,
+  );
+  const conFirma = panel(BORRADOR_VACIO);
+  assert.doesNotMatch(
+    conFirma,
+    /archivo\/firma|Cambiar mi firma|Confirmar y firmar|Falta tu firma/,
+  );
+});
+test("la confirmación empieza bloqueada mientras se carga la firma privada", () => {
+  const { ConfirmarFirma } = cargar(
+    base + "/(privado)/capitulo/[id]/confirmar-firma",
+  );
+  const { EditorFirma } = cargar(base + "/(privado)/mis-datos/editor-firma");
+  const html = render(
+    h(EditorFirma, {
+      ...firmante,
+      vistaVigente: (cambiarFoto) =>
+        h(ConfirmarFirma, {
+          ...firmante,
+          cambiarFoto,
+          emitiendo: false,
+        }),
+    }),
+  );
+  assert.match(html, /Cargando tu firma/);
+  assert.match(html, /Cambiar mi firma/);
+  assert.match(html, /disabled=""[^>]*>Confirmar y firmar/);
+  assert.match(html, /Todavía no/);
+  assert.doesNotMatch(html, /<img|archivo\/firma/);
 });
 test("ambos enlaces de consulta y de descarga, con compatibilidad para actas anteriores", () => {
   const docs = (editorial) =>

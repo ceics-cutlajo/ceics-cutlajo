@@ -156,6 +156,9 @@ function acciones() {
     archivo: cargar(
       "src/app/(libro)/libro_IC_DRCBE/(privado)/archivo/acta/[id]/route.ts",
     ).GET,
+    verFirma: cargar(
+      "src/app/(libro)/libro_IC_DRCBE/(privado)/archivo/firma/route.ts",
+    ).GET,
     ...libro("firma-imagen"),
   };
 }
@@ -302,6 +305,7 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
       );
       assert.equal((await a.guardarMisDatosAction(datos)).ok, true);
       const u = await a.obtenerSesionLibro();
+      assert.equal((await a.verFirma()).status, 404);
       assert.ok(u.usuarioId && u.perfil);
       assert.equal(u.esCoordinador, false);
       assert.equal((await a.guardarMisDatosAction(datos)).ok, true);
@@ -345,8 +349,22 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
     comentario_general: "",
     declaracion: true,
   };
-  const emitir = () =>
-    a.emitirRevisionAction({ capituloId, versionId, borrador });
+  const verFirma = async () => {
+    const respuesta = await a.verFirma();
+    assert.equal(respuesta.status, 200);
+    assert.equal(respuesta.headers.get("cache-control"), "private, no-store");
+    assert.equal(respuesta.headers.get("content-type"), "image/png");
+    const huella = respuesta.headers.get("x-firma-sha256");
+    assert.equal(huella, sha(Buffer.from(await respuesta.arrayBuffer())));
+    return huella;
+  };
+  const emitir = async () =>
+    a.emitirRevisionAction({
+      capituloId,
+      versionId,
+      borrador,
+      firmaConfirmada: await verFirma(),
+    });
   await t.test(
     "se restaura un borrador parcial y no se acepta una evaluación incompleta",
     async () => {
@@ -364,10 +382,45 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
       const intento = await a.emitirRevisionAction({
         capituloId,
         versionId,
+        firmaConfirmada: await verFirma(),
         borrador: parcial,
       });
       assert.match(intento.error, /Méritos/);
       assert.equal(fixture.libro_actas.length, 0);
+    },
+  );
+  await t.test(
+    "la emisión requiere la firma vista y conserva el borrador si se cambia en otra pestaña",
+    async () => {
+      const anterior = await verFirma();
+      const f = a.limpiarFirma(fotoDeFirmaFicticia(820, 400));
+      const firma = new Blob([codificarPng(f.datos, f.ancho, f.alto)], {
+        type: "image/png",
+      });
+      const cambio = await a.subirFirmaAction(
+        formulario({ firma, consentimiento: "si" }),
+      );
+      assert.equal(cambio.ok, true);
+      assert.notEqual(await verFirma(), anterior);
+      for (const firmaConfirmada of [undefined, "", anterior]) {
+        const intento = await a.emitirRevisionAction({
+          capituloId,
+          versionId,
+          borrador,
+          firmaConfirmada,
+        });
+        assert.equal(intento.ok, false);
+        assert.match(intento.error, /vista previa/);
+        assert.equal(fixture.libro_actas.length, 0);
+        assert.equal(fixture.libro_revisiones[0].estado, "borrador");
+        assert.deepEqual(
+          fixture.libro_revisiones[0].borrador.editorial,
+          borrador.editorial,
+        );
+      }
+      a.cambiar();
+      assert.equal((await a.verFirma()).status, 404);
+      a.cambiar(sesionRevisor);
     },
   );
   await t.test(

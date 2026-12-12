@@ -17,6 +17,7 @@ import { BORRADOR_VACIO } from "@/lib/libro/reglas";
 import { RUTA_LIBRO } from "@/lib/libro/rutas";
 import {
   asignacionVigente,
+  nombrePerfilConGrado,
   obtenerUsuarioLibro,
   tienePerfil,
 } from "@/lib/libro/sesion";
@@ -187,7 +188,13 @@ export default async function CapituloPage({
               numero={capitulo.numero}
               borradorInicial={actual?.revision.borrador ?? BORRADOR_VACIO}
               declaracion={config.declaracion_revisor.trim()}
-              tieneFirma={!!u.perfil.firma_storage_path}
+              firmante={{
+                nombre: nombrePerfilConGrado(u.perfil),
+                codigoUdg: u.perfil.codigo_udg,
+                firmaActualizadaAt: u.perfil.firma_storage_path
+                  ? u.perfil.firma_actualizada_at
+                  : null,
+              }}
               hayArchivo={hayArchivo}
               versionId={versiones[0]?.id ?? null}
             />

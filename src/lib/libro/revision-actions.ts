@@ -369,6 +369,8 @@ export async function emitirRevisionAction(input: {
   capituloId: string;
   /** Versión del archivo que el revisor tenía a la vista. */
   versionId: string;
+  /** Huella de la imagen que se mostró al confirmar esta emisión. */
+  firmaConfirmada: string;
   borrador: unknown;
 }): Promise<ResultadoAccion<RevisionEmitida>> {
   const r = await revisorDe(input.capituloId);
@@ -483,6 +485,15 @@ export async function emitirRevisionAction(input: {
       ok: false,
       error:
         "No se pudo leer tu firma. Vuelve a subirla en «Mis datos» e intenta de nuevo.",
+    };
+  }
+  // La ruta de la firma se reutiliza. Comparamos los mismos bytes que
+  // insertaremos en el acta, antes de reservar un folio o generar los PDF.
+  if (input.firmaConfirmada !== sha256Hex(firma)) {
+    return {
+      ok: false,
+      error:
+        "La firma cambió o falta confirmarla. Tu borrador se guardó. Vuelve a abrir la vista previa y verifica la firma antes de emitir.",
     };
   }
 
