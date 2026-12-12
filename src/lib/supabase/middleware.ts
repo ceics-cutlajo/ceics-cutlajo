@@ -5,6 +5,9 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import type { Database } from "@/types/database.types";
+import { RUTA_LIBRO, resolverRutaLibro } from "@/lib/libro/rutas";
+import { esCentroAdicional } from "@/lib/libro/correos";
+import { META_ACCESO } from "@/lib/libro/constantes";
 
 type CookieToSet = { name: string; value: string; options?: CookieOptions };
 
@@ -45,6 +48,38 @@ export async function actualizarSesion(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const { pathname } = request.nextUrl;
+
+  // Sección del libro (revisión por pares): tiene su propio acceso y no pasa
+  // por las reglas del comité. Para cualquier otra dirección
+  // `resolverRutaLibro` devuelve null y todo sigue como siempre.
+  const libro = resolverRutaLibro(pathname);
+  if (libro) {
+    // La dirección se acepta en mayúsculas o minúsculas; se lleva a su forma.
+    if (libro.canonica !== pathname) {
+      const url = request.nextUrl.clone();
+      url.pathname = libro.canonica;
+      return NextResponse.redirect(url, 308);
+    }
+    if (!user && !libro.publica) {
+      const url = request.nextUrl.clone();
+      url.pathname = `${RUTA_LIBRO}/ingresar`;
+      url.search = "";
+      if (pathname !== RUTA_LIBRO) url.searchParams.set("redirect", pathname);
+      return NextResponse.redirect(url);
+    }
+    return response;
+  }
+
+  // Los perfiles exclusivos del libro no tienen ficha en el CEICS. Sin
+  // esta salida, /dashboard y /signup se redirigirían entre sí.
+  if (
+    pathname === "/dashboard" &&
+    user?.email &&
+    user.app_metadata?.[META_ACCESO] &&
+    esCentroAdicional(user.email)
+  ) {
+    return NextResponse.redirect(new URL(RUTA_LIBRO, request.url));
+  }
 
   // Protección: si no es ruta pública y no hay usuario, mandar a /login
   if (!esRutaPublica(pathname) && !user) {
