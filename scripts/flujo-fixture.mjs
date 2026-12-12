@@ -31,6 +31,10 @@
  * pedirla). Sirve para comprobar que la app tolera publicarse antes que la
  * migración. `/test/reset?esquema=con028` regresa al modo completo.
  *
+ * Revisión por pares del libro (migración 029): las tablas `libro_*`, el
+ * acceso por enlace y la subida directa al almacén están en
+ * `libro-fixture.mjs` (ver su encabezado; incluye el modo `sin029`).
+ *
  * Rutas de apoyo para pruebas:
  *   GET /test/session?role=presidente|comite_secretario|comite_vocal|investigador
  *   GET /test/reset[?esquema=sin028|con028] vuelve a sembrar los escenarios
@@ -42,6 +46,15 @@ import http from "node:http";
 import crypto from "node:crypto";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { fixture, users, queryRows, session } from "./performance-fixture.mjs";
+import {
+  POR_OMISION_LIBRO,
+  UNICOS_LIBRO,
+  atenderLibro,
+  cascadaLibro,
+  sembrarLibro,
+  violaCheckLibro,
+  violaUnicoLibro,
+} from "./libro-fixture.mjs";
 
 const PUERTO = 4319;
 const uid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -394,6 +407,9 @@ async function sembrar() {
       created_at: dias(0.5),
     },
   ];
+
+  // Sección del libro: tablas vacías, configuración y primer coordinador.
+  sembrarLibro({ fixture, users });
 }
 
 // ---------------------------------------------------------------------------
@@ -406,9 +422,11 @@ const UNICOS = {
   actas: [["protocolo_id", "ronda"], ["numero_oficio"]],
   protocolo_respuestas_observaciones: [["protocolo_id", "ronda", "numero"]],
   evaluaciones_observaciones: [["evaluacion_id", "numero"]],
+  ...UNICOS_LIBRO,
 };
 /** Restricciones `check` de la migración 028. Devuelve el nombre de la que falla. */
 function violaCheck(tabla, fila) {
+  if (tabla.startsWith("libro_")) return violaCheckLibro(tabla, fila, fixture);
   if (tabla === "protocolo_respuestas_observaciones") {
     if (!(Number(fila.ronda) >= 2)) return "ronda >= 2";
     if (!(Number(fila.numero) >= 1)) return "numero >= 1";
@@ -437,6 +455,7 @@ const POR_OMISION = {
   }),
   protocolo_respuestas_observaciones: () => ({ respuesta: "", updated_at: new Date().toISOString() }),
   evaluaciones_observaciones: () => ({ comentario: null }),
+  ...POR_OMISION_LIBRO,
 };
 const AJENOS = ["select", "order", "limit", "offset", "columns", "on_conflict"];
 
@@ -458,7 +477,7 @@ function violaUnico(tabla, fila, ignorarId) {
     );
     if (choque) return ["protocolo_id", "tipo_documento_id", "ronda"];
   }
-  return null;
+  return violaUnicoLibro(tabla, fila, ignorarId, fixture);
 }
 
 /** Filas reales (no copias) que cumplen los filtros de la URL. */
@@ -551,9 +570,13 @@ function respuestaIa(cuerpo) {
 // Servidor
 // ---------------------------------------------------------------------------
 async function leerCuerpo(req) {
-  const partes = [];
-  for await (const parte of req) partes.push(parte);
-  return Buffer.concat(partes);
+  // Se guarda lo leído: el cuerpo puede consultarse más de una vez.
+  if (!req.cuerpoLeido) {
+    const partes = [];
+    for await (const parte of req) partes.push(parte);
+    req.cuerpoLeido = Buffer.concat(partes);
+  }
+  return req.cuerpoLeido;
 }
 
 await sembrar();
@@ -571,6 +594,10 @@ const servidor = http.createServer(async (req, res) => {
   };
 
   try {
+    // ---- sección del libro (acceso por enlace, subida directa, CORS)
+    if (await atenderLibro({ req, res, url, enviar, leerCuerpo, objetos, session, users, fixture }))
+      return;
+
     // ---- apoyo a pruebas
     if (url.pathname === "/test/session")
       return enviar(200, session(users.find((u) => u.rol === url.searchParams.get("role")) ?? users[0]));
@@ -790,6 +817,7 @@ const servidor = http.createServer(async (req, res) => {
           for (const hija of ["evaluaciones_bloques", "evaluaciones_observaciones"])
             if (fixture[hija]) fixture[hija] = fixture[hija].filter((f) => !ids.has(f.evaluacion_id));
         }
+        if (tabla.startsWith("libro_")) cascadaLibro(tabla, ids, fixture);
         return quiereFilas ? responderFilas(200, filas) : enviar(204);
       }
       return noSoportado("Método no implementado");
