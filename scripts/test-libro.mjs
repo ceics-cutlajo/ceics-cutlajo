@@ -22,6 +22,7 @@ process.chdir(root);
 const cargados = new Map();
 /** Paquetes sin red ni credenciales que estos módulos sí usan. */
 const PAQUETES_LOCALES = new Set([
+  "zod",
   "pdf-lib",
   "qrcode",
   "node:fs",
@@ -61,6 +62,9 @@ function cargar(archivo) {
 
 const rutas = cargar("src/lib/libro/rutas.ts");
 const reglas = cargar("src/lib/libro/reglas.ts");
+const { esCorreoLibro, esCentroAdicional } = cargar("src/lib/libro/correos.ts");
+const { esEmailUdgValido } = cargar("src/lib/auth/dominios-udg.ts");
+const { admiteAccesoLibro } = cargar("src/lib/libro/invitacion.ts");
 const confianza = cargar("src/lib/libro/confianza.ts");
 const constantes = cargar("src/lib/libro/constantes.ts");
 const formatos = cargar("src/lib/libro/acta/formatos.ts");
@@ -382,6 +386,72 @@ test("la lista pegada de asignaciones se entiende y dice qué renglón está mal
   );
   assert.match(errores[0].motivo, /institucional/);
   assert.match(errores[1].motivo, /99/);
+});
+
+test("centros de la UDG: se amplía solo el libro y se conserva la normalización", () => {
+  for (const centro of ["cualtos", "cucs", "cucei", "cuci", "cuc", "cucosta", "cugdl", "cunorte"]) {
+    const correo = "revisor@" + centro + ".udg.mx";
+    assert.equal(esCorreoLibro(" " + correo.toUpperCase() + " "), true);
+    assert.equal(esCentroAdicional(correo), true);
+    assert.equal(esEmailUdgValido(correo), false);
+  }
+  for (const dominio of ["alumnos", "cutlajomulco", "academicos"]) {
+    const correo = "revisor@" + dominio + ".udg.mx";
+    assert.equal(esCorreoLibro(correo), true);
+    assert.equal(esCentroAdicional(correo), false);
+    assert.equal(esEmailUdgValido(correo), true);
+  }
+});
+
+test("solo dominios completos y autorizados, sin alias ni correos mal formados", () => {
+  for (const correo of [
+    "ana@cualtos.udg", "ana@udg.mx", "ana@cualtos.udg.mx.ejemplo.org",
+    "ana@cualtos-udg.mx", "ana@otro.udg.mx", "ana@cuinventado.udg.mx",
+    "ana+otra@cualtos.udg.mx", "ana@@cualtos.udg.mx", "ana b@cualtos.udg.mx",
+    "ana@sub.cualtos.udg.mx", "ana@cualtos.udg.mx.", "@cualtos.udg.mx",
+  ]) assert.equal(esCorreoLibro(correo), false, correo);
+});
+
+test("la lista admite centros y detecta en qué renglón falta el dominio completo", () => {
+  const r = reglas.parsearAsignaciones(
+    " Uno@CUAltos.UDG.mx: 1-2\nuno@cualtos.udg.mx: 2, 3\ndos@cualtos.udg: 4\ntres@cucs.udg.mx: 4",
+    { esCorreoValido: esCorreoLibro, numerosExistentes: new Set([1,2,3,4]) },
+  );
+  assert.deepEqual(r.errores.map((e) => e.linea), [3]);
+  assert.deepEqual(r.asignaciones, [
+    { correo: "uno@cualtos.udg.mx", capitulos: [1,2,3] },
+    { correo: "tres@cucs.udg.mx", capitulos: [4] },
+  ]);
+});
+
+test("CUAltos requiere asignación vigente o equipo, incluso con perfil y registro abierto", async () => {
+  const correo = "revisor@cualtos.udg.mx";
+  const filas = { libro_perfiles: [{email: correo}], libro_equipo: [],
+    libro_asignaciones: [{ revisor_email: correo, activa: false }] };
+  const admin = { from(tabla) {
+    let datos = filas[tabla];
+    return {
+      select() { return this; },
+      eq(c, v) { datos = datos.filter((fila) => fila[c] === v); return this; },
+      maybeSingle() { return { data: datos[0] ?? null }; },
+      limit(n) { return { data: datos.slice(0, n) }; },
+    };
+  }};
+  for (const abierto of [true, false]) {
+    assert.equal(await admiteAccesoLibro(admin, correo, abierto), false);
+    filas.libro_asignaciones[0].activa = true;
+    assert.equal(await admiteAccesoLibro(admin, correo, abierto), true);
+    assert.equal(await admiteAccesoLibro(admin, "otro@cualtos.udg.mx", abierto), false);
+    filas.libro_asignaciones[0].activa = false;
+    filas.libro_equipo.push({ email: correo });
+    assert.equal(await admiteAccesoLibro(admin, correo, abierto), true);
+    filas.libro_equipo.pop();
+  }
+  const previo = "uno@academicos.udg.mx";
+  assert.equal(await admiteAccesoLibro(admin, previo, true), true);
+  assert.equal(await admiteAccesoLibro(admin, previo, false), false);
+  filas.libro_perfiles.push({email: previo});
+  assert.equal(await admiteAccesoLibro(admin, previo, false), true);
 });
 
 test("el estado de cada revisor en el tablero", () => {

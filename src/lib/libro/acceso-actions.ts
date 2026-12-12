@@ -14,7 +14,8 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { emailUdgSchema } from "@/lib/auth/dominios-udg";
+import { correoLibroSchema } from "./correos";
+import { admiteAccesoLibro } from "./invitacion";
 import {
   CORREO_ACCESO_MAX_POR_PERSONA_DIA,
   CORREO_ACCESO_PAUSA_S,
@@ -24,7 +25,7 @@ import { leerCredencial, leerMarca, marcaConSesion } from "./confianza";
 import { anotarAcceso, anularContrasenaPrevia } from "./cuenta";
 import { selloDeEnlace, selloDeLaCuenta, selloPropio } from "./sello";
 import { RUTA_LIBRO } from "./rutas";
-import { correoSinAlias, normalizarCorreo } from "./reglas";
+import { normalizarCorreo } from "./reglas";
 import { obtenerConfigLibro } from "./queries";
 import { enviarCorreoAcceso } from "./correo-acceso";
 import { registrarEvento, urlBase } from "./bitacora";
@@ -61,9 +62,7 @@ async function anotarTopeAlcanzado(admin: Admin): Promise<void> {
 export async function solicitarEnlaceAction(
   formData: FormData,
 ): Promise<ResultadoAccion> {
-  const parsed = emailUdgSchema.safeParse(
-    normalizarCorreo(String(formData.get("email") ?? "")),
-  );
+  const parsed = correoLibroSchema.safeParse(formData.get("email") ?? "");
   if (!parsed.success) {
     return {
       ok: false,
@@ -71,12 +70,6 @@ export async function solicitarEnlaceAction(
     };
   }
   const email = parsed.data;
-  if (!correoSinAlias(email)) {
-    return {
-      ok: false,
-      error: "Escribe tu correo institucional tal cual, sin «+etiqueta».",
-    };
-  }
 
   const config = await obtenerConfigLibro();
   if (!config) {
@@ -90,25 +83,8 @@ export async function solicitarEnlaceAction(
   const noSePudo =
     "No se pudo preparar tu enlace de acceso. Intenta de nuevo en unos minutos.";
 
-  // ¿A este correo se le envía enlace? Con el registro abierto, a cualquier
-  // correo institucional. Cerrado, solo a quien tiene capítulos asignados, ya
-  // capturó sus datos o pertenece al equipo; a los demás se les responde
-  // exactamente igual (mismos mensajes, mismos topes), pero sin enviar nada.
-  let invitado = true;
-  if (!config.registro_abierto) {
-    const [perfil, equipo, asignaciones] = await Promise.all([
-      admin.from("libro_perfiles").select("email").eq("email", email).maybeSingle(),
-      admin.from("libro_equipo").select("email").eq("email", email).maybeSingle(),
-      admin
-        .from("libro_asignaciones")
-        .select("id")
-        .eq("revisor_email", email)
-        .eq("activa", true)
-        .limit(1),
-    ]);
-    invitado =
-      !!perfil.data || !!equipo.data || (asignaciones.data ?? []).length > 0;
-  }
+  // Misma respuesta y topes para quien no está invitado, sin enviar correo.
+  const invitado = await admiteAccesoLibro(admin, email, config.registro_abierto);
 
   // El intento se anota ANTES de contar: así dos peticiones simultáneas se ven
   // una a la otra y los topes no se rebasan por llegar al mismo tiempo. Si la
@@ -307,6 +283,15 @@ export async function confirmarAccesoAction(
     correo,
     parsed.data.k,
   );
+  const config = await obtenerConfigLibro();
+  if (
+    deLaCuenta &&
+    (!config || !(await admiteAccesoLibro(createAdminClient(), correo, config.registro_abierto)))
+  ) {
+    // La invitación pudo retirarse desde que se envió el correo.
+    await supabase.auth.signOut({ scope: "local" });
+    return { ok: false, error: "No se pudo completar tu acceso. Confirma tu asignación con la coordinación." };
+  }
   const anotado =
     deLaCuenta &&
     !!credencial?.sesionId &&

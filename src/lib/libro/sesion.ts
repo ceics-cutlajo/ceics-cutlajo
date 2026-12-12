@@ -23,6 +23,8 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { META_ACCESO } from "./constantes";
+import { esCentroAdicional, esCorreoLibro } from "./correos";
+import { tieneAsignacion } from "./invitacion";
 import { leerCredencial, leerMarca, sesionDeConfianza } from "./confianza";
 import { RUTA_LIBRO } from "./rutas";
 import { componerNombre, nombreConGrado, normalizarCorreo } from "./reglas";
@@ -32,7 +34,7 @@ export type UsuarioLibro = {
   email: string;
   /** Identificador de la cuenta en el servicio de acceso. */
   authId: string;
-  /** `usuarios.id`; `null` si la cuenta aún no completa sus datos. */
+  /** Identificador del perfil del libro. En los dominios del CEICS coincide con usuarios.id. */
   usuarioId: string | null;
   /** Datos de la cuenta en la plataforma, si ya existía. */
   cuenta: {
@@ -87,6 +89,7 @@ const leerSesion = cache(async (): Promise<LecturaSesion> => {
     return SIN_SESION;
   }
   const email = normalizarCorreo(user.email);
+  if (!esCorreoLibro(email)) return SIN_SESION;
 
   const appMetadata = (user.app_metadata ?? {}) as Record<string, unknown>;
   const marca = leerMarca(appMetadata[META_ACCESO]);
@@ -95,8 +98,9 @@ const leerSesion = cache(async (): Promise<LecturaSesion> => {
   }
 
   const admin = createAdminClient();
-  const [cuenta, perfil, equipo] = await Promise.all([
-    admin
+  const centro = esCentroAdicional(email);
+  const [cuenta, perfil, equipo, asignado] = await Promise.all([
+    centro ? null : admin
       .from("usuarios")
       .select("id, nombre, apellido_paterno, apellido_materno, codigo_udg")
       .eq("email", email)
@@ -107,14 +111,18 @@ const leerSesion = cache(async (): Promise<LecturaSesion> => {
       .eq("email", email)
       .maybeSingle(),
     admin.from("libro_equipo").select("email").eq("email", email).maybeSingle(),
+    centro ? tieneAsignacion(admin, email) : false,
   ]);
+
+  // Una sesión ya abierta pierde el acceso al retirar la última asignación.
+  if (centro && !equipo.data && !asignado) return SIN_SESION;
 
   return {
     usuario: {
       email,
       authId: user.id,
-      usuarioId: cuenta.data?.id ?? null,
-      cuenta: cuenta.data
+      usuarioId: perfil.data?.usuario_id ?? cuenta?.data?.id ?? null,
+      cuenta: cuenta?.data
         ? {
             nombre: cuenta.data.nombre,
             apellido_paterno: cuenta.data.apellido_paterno,

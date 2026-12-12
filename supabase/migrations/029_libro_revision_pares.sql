@@ -91,9 +91,12 @@ create table if not exists libro_capitulo_versiones (
 
 -- 4. Datos del revisor para sus actas -----------------------------------------
 -- Los escribe el propio revisor DESPUÉS de confirmar su correo; el acta
--- imprime de aquí (no de `usuarios`).
+-- imprime de aquí (no de `usuarios`). Los centros adicionales no requieren
+-- una inscripción en el CEICS. Los demás conservan el vínculo y la cascada.
 create table if not exists libro_perfiles (
-  usuario_id uuid primary key references usuarios(id) on delete cascade,
+  usuario_id uuid primary key,
+  usuario_ceics_id uuid unique references usuarios(id) on delete cascade
+    check (usuario_ceics_id is null or usuario_ceics_id = usuario_id),
   email text not null unique check (email = lower(email)),
   grado text,
   nombre text not null,
@@ -130,7 +133,7 @@ create table if not exists libro_revisiones (
   id uuid primary key default gen_random_uuid(),
   asignacion_id uuid not null references libro_asignaciones(id) on delete cascade,
   capitulo_id uuid not null references libro_capitulos(id) on delete cascade,
-  revisor_usuario_id uuid not null references usuarios(id),
+  revisor_usuario_id uuid not null references libro_perfiles(usuario_id),
   ronda integer not null default 1 check (ronda >= 1),
   version_id uuid references libro_capitulo_versiones(id),
   estado text not null default 'borrador' check (estado in ('borrador', 'emitida')),

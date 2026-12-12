@@ -46,7 +46,7 @@ export function FormularioAsignar({ numeros }: { numeros: number[] }) {
         <p className="mt-0.5 text-sm leading-relaxed text-ink-500">
           Un revisor por renglón: su correo institucional, dos puntos y los
           números de capítulo separados por comas. Los rangos se escriben con
-          guion.
+          guion. Para CUAltos usa el dominio completo @cualtos.udg.mx.
         </p>
       </div>
 
@@ -57,7 +57,7 @@ export function FormularioAsignar({ numeros }: { numeros: number[] }) {
         rows={7}
         spellCheck={false}
         placeholder={
-          "revisor.uno@academicos.udg.mx: 4, 5, 12\nrevisor.dos@academicos.udg.mx: 20-22"
+          "revisor.uno@academicos.udg.mx: 4, 5, 12\nrevisor.dos@cualtos.udg.mx: 20-22"
         }
         className="input-field resize-y font-mono text-[13px] leading-relaxed"
       />

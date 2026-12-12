@@ -214,6 +214,7 @@ export const POR_OMISION_LIBRO = {
     subido_por_email: null,
   }),
   libro_perfiles: () => ({
+    usuario_ceics_id: null,
     grado: null,
     apellido_materno: null,
     firma_storage_path: null,
@@ -284,7 +285,10 @@ export function violaCheckLibro(tabla, fila, fixture) {
       if (!enMinusculas(fila.email)) return "email = lower(email)";
       if (!/^[0-9]{7,8}$/.test(String(fila.codigo_udg ?? ""))) return "codigo_udg ~ '^[0-9]{7,8}$'";
       if (!fila.nombre || !fila.apellido_paterno) return "nombre/apellido_paterno not null";
-      if (!existe("usuarios", fila.usuario_id)) return "fk usuario_id → usuarios";
+      if (!fila.usuario_id) return "usuario_id not null";
+      if (fila.usuario_ceics_id != null &&
+          (fila.usuario_ceics_id !== fila.usuario_id || !existe("usuarios", fila.usuario_ceics_id)))
+        return "fk usuario_ceics_id → usuarios";
       return null;
     case "libro_asignaciones":
       if (!enMinusculas(fila.revisor_email)) return "revisor_email = lower(revisor_email)";
@@ -298,7 +302,8 @@ export function violaCheckLibro(tabla, fila, fixture) {
       )
         return "libro_revisiones_dictamen_check";
       if (!existe("libro_asignaciones", fila.asignacion_id)) return "fk asignacion_id";
-      if (!existe("usuarios", fila.revisor_usuario_id)) return "fk revisor_usuario_id → usuarios";
+      if (!fixture.libro_perfiles.some((p) => p.usuario_id === fila.revisor_usuario_id))
+        return "fk revisor_usuario_id → libro_perfiles";
       return null;
     case "libro_observaciones":
       if (!(Number(fila.numero) >= 1)) return "numero >= 1";

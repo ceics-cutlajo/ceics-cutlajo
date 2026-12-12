@@ -43,6 +43,7 @@
  *   GET /test/errores                      peticiones que el simulador no supo atender
  */
 import http from "node:http";
+import { pathToFileURL } from "node:url";
 import crypto from "node:crypto";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { fixture, users, queryRows, session } from "./performance-fixture.mjs";
@@ -581,7 +582,7 @@ async function leerCuerpo(req) {
 
 await sembrar();
 
-const servidor = http.createServer(async (req, res) => {
+export async function atenderFlujo(req, res) {
   const url = new URL(req.url, `http://127.0.0.1:${PUERTO}`);
   const enviar = (estado, datos, cabeceras = {}) => {
     res.writeHead(estado, { "Content-Type": "application/json", ...cabeceras });
@@ -827,8 +828,11 @@ const servidor = http.createServer(async (req, res) => {
   } catch (e) {
     noSoportado(e instanceof Error ? e.message : String(e));
   }
-});
+}
 
-servidor.listen(PUERTO, "127.0.0.1", () =>
-  console.log(`Simulador de flujo CEICS en http://127.0.0.1:${PUERTO} (datos ficticios, sin servicios externos)`),
-);
+// Las pruebas pueden usar el mismo simulador sin abrir un puerto.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  http.createServer(atenderFlujo).listen(PUERTO, "127.0.0.1", () =>
+    console.log(`Simulador de flujo CEICS en http://127.0.0.1:${PUERTO} (datos ficticios, sin servicios externos)`),
+  );
+}

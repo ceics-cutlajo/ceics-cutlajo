@@ -195,7 +195,7 @@ export function parsearAsignaciones(
     }
     const correo = normalizarCorreo(m[1]);
     if (!o.esCorreoValido(correo)) {
-      err("El correo no es institucional de la UDG.");
+      err("Revisa el correo institucional UDG completo, sin alias. Ejemplo: nombre@cualtos.udg.mx.");
       return;
     }
     const numeros = new Set<number>();

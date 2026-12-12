@@ -231,10 +231,10 @@ export function FormularioAjustes({ config }: { config: ConfigLibro }) {
           />
           <span>
             <span className="font-medium text-ink-800">Registro abierto.</span>{" "}
-            Cualquier correo institucional puede pedir su enlace. Al cerrarlo
-            solo lo reciben quienes tienen capítulos asignados, quienes ya se
-            registraron y el equipo (recomendado una vez cargadas las
-            asignaciones).
+            Permite el registro libre con @academicos.udg.mx, @alumnos.udg.mx
+            y @cutlajomulco.udg.mx. Al cerrarlo, esos correos requieren registro
+            previo, asignación o pertenecer al equipo. Para CUAltos y los demás
+            centros siempre se exige una asignación vigente o pertenecer al equipo.
           </span>
         </label>
         <div>

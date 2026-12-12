@@ -5,6 +5,7 @@
  * de su firma. Los escribe el propio revisor con su sesión ya confirmada; el
  * acta imprime de `libro_perfiles`.
  */
+import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -12,6 +13,7 @@ import { errorDeTextoNoImprimible } from "@/lib/pdf/oficio-base";
 import { BUCKET_LIBRO, GRADOS, LIMITE_FIRMA_BYTES } from "./constantes";
 import { RUTA_LIBRO } from "./rutas";
 import { obtenerSesionLibro, tienePerfil } from "./sesion";
+import { esCentroAdicional } from "./correos";
 import { revisarFirmaPng } from "./firma-png";
 import { pathFirma } from "./acta/formatos";
 import { registrarEvento, SESION_TERMINADA } from "./bitacora";
@@ -59,8 +61,12 @@ export async function guardarMisDatosAction(
 
   // Cuenta en la plataforma: se crea solo si falta. Nunca se modifica una que
   // ya existía (sus datos del comité no dependen de este formulario).
+  const centro = esCentroAdicional(u.email);
   let usuarioId = u.usuarioId;
-  if (!usuarioId) {
+  if (centro) {
+    // Perfil exclusivo del libro. Sin crear una adscripción ni un rol en el CEICS.
+    usuarioId ??= randomUUID();
+  } else if (!usuarioId) {
     const { data: creada, error } = await admin
       .from("usuarios")
       .insert({
@@ -105,6 +111,7 @@ export async function guardarMisDatosAction(
 
   const fila = {
     usuario_id: usuarioId,
+    usuario_ceics_id: centro ? null : usuarioId,
     email: u.email,
     grado: d.grado || null,
     nombre: d.nombre,

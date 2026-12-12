@@ -8,12 +8,11 @@
 import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { esEmailUdgValido } from "@/lib/auth/dominios-udg";
+import { esCorreoLibro } from "./correos";
 import { errorDeTextoNoImprimible } from "@/lib/pdf/oficio-base";
 import { BUCKET_LIBRO, NUMERO_CAPITULO_PRUEBA, LIMITE_PDF_CAPITULO_BYTES } from "./constantes";
 import { RUTA_LIBRO } from "./rutas";
 import {
-  correoSinAlias,
   normalizarCorreo,
   parsearAsignaciones,
   type ErrorAsignacion,
@@ -498,7 +497,7 @@ export async function asignarAction(input: {
   const idPorNumero = new Map(lista.map((x) => [x.numero, x.id]));
 
   const { asignaciones, errores } = parsearAsignaciones(texto, {
-    esCorreoValido: (correo) => esEmailUdgValido(correo) && correoSinAlias(correo),
+    esCorreoValido: esCorreoLibro,
     numerosExistentes: new Set(idPorNumero.keys()),
   });
   if (errores.length > 0) {
@@ -639,11 +638,7 @@ export async function agregarEquipoAction(input: {
   if (!c.ok) return c;
   const { admin, u } = c;
   const email = normalizarCorreo(String(input.email ?? ""));
-  if (
-    !esEmailUdgValido(email) ||
-    !correoSinAlias(email) ||
-    !/^[^\s@]+@[^\s@]+$/.test(email)
-  ) {
+  if (!esCorreoLibro(email)) {
     return {
       ok: false,
       error: "Escribe un correo institucional de la UDG, sin «+etiqueta».",
