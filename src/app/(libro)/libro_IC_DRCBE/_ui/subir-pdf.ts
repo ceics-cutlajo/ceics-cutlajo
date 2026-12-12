@@ -7,7 +7,7 @@
  *      que no admite archivos de este tamaño);
  *   3. el servidor comprueba lo que llegó y registra la versión.
  */
-import { createClient } from "@/lib/supabase/client";
+import { createClient } from "@supabase/supabase-js";
 import {
   confirmarSubidaAction,
   prepararSubidaAction,
@@ -48,7 +48,20 @@ export async function subirPdfCapitulo(o: {
   // hay equipos que no lo declaran, así que se fija aquí. Que de verdad sea
   // un PDF lo comprueba el servidor en el paso siguiente.
   const cuerpo = o.archivo.slice(0, o.archivo.size, "application/pdf");
-  const { error } = await createClient()
+  // La autorización es el permiso de carga. No leer ni refrescar la sesión de CEICS.
+  const carga = createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      auth: {
+        storageKey: "carga-libro",
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+    },
+  );
+  const { error } = await carga
     .storage.from(BUCKET_LIBRO)
     .uploadToSignedUrl(path, token, cuerpo, { contentType: "application/pdf" });
   if (error) {

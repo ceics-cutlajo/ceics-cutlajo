@@ -779,7 +779,7 @@ export async function guardarConfigAction(
       prefijo_folio: prefijo,
       lema_anual: lema,
       declaracion_revisor: declaracion,
-      registro_abierto: formData.get("registro_abierto") === "si",
+      registro_abierto: false,
       tope_correos_dia: tope,
       updated_at: new Date().toISOString(),
     })

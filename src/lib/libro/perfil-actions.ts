@@ -13,7 +13,6 @@ import { errorDeTextoNoImprimible } from "@/lib/pdf/oficio-base";
 import { BUCKET_LIBRO, GRADOS, LIMITE_FIRMA_BYTES } from "./constantes";
 import { RUTA_LIBRO } from "./rutas";
 import { obtenerSesionLibro, tienePerfil } from "./sesion";
-import { esCentroAdicional } from "./correos";
 import { revisarFirmaPng } from "./firma-png";
 import { pathFirma } from "./acta/formatos";
 import { registrarEvento, SESION_TERMINADA } from "./bitacora";
@@ -59,59 +58,13 @@ export async function guardarMisDatosAction(
 
   const admin = createAdminClient();
 
-  // Cuenta en la plataforma: se crea solo si falta. Nunca se modifica una que
-  // ya existía (sus datos del comité no dependen de este formulario).
-  const centro = esCentroAdicional(u.email);
-  let usuarioId = u.usuarioId;
-  if (centro) {
-    // Perfil exclusivo del libro. Sin crear una adscripción ni un rol en el CEICS.
-    usuarioId ??= randomUUID();
-  } else if (!usuarioId) {
-    const { data: creada, error } = await admin
-      .from("usuarios")
-      .insert({
-        email: u.email,
-        nombre: d.nombre,
-        apellido_paterno: d.apellido_paterno,
-        apellido_materno: d.apellido_materno || null,
-        codigo_udg: d.codigo_udg,
-        centro_universitario: "CUTLAJO",
-        division: "Salud",
-        departamento: "Clínicas",
-        activo: true,
-        email_verificado: true,
-      })
-      .select("id")
-      .single();
-    if (creada) {
-      usuarioId = creada.id as string;
-    } else {
-      // Otra pestaña la creó al mismo tiempo: se toma la que quedó.
-      const { data: existente } = await admin
-        .from("usuarios")
-        .select("id")
-        .eq("email", u.email)
-        .maybeSingle();
-      if (!existente) {
-        console.error("[libro/perfil] alta de cuenta:", error?.message);
-        return {
-          ok: false,
-          error: "No se pudieron guardar tus datos. Intenta de nuevo.",
-        };
-      }
-      usuarioId = existente.id as string;
-    }
-    await admin
-      .from("usuario_roles")
-      .upsert(
-        { usuario_id: usuarioId, rol: "investigador" },
-        { onConflict: "usuario_id,rol" },
-      );
-  }
+  // Una ficha de revisión nunca registra a la persona como investigadora.
+  // Al editar conservamos el identificador de sus actas y su firma.
+  const usuarioId = u.perfil?.usuario_id ?? randomUUID();
 
   const fila = {
     usuario_id: usuarioId,
-    usuario_ceics_id: centro ? null : usuarioId,
+    usuario_ceics_id: null,
     email: u.email,
     grado: d.grado || null,
     nombre: d.nombre,

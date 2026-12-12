@@ -9,7 +9,7 @@ import { FormularioDatos } from "./formulario-datos";
 /** Datos con que se firman las actas del revisor, y la imagen de su firma. */
 export default async function MisDatosPage() {
   const u = await obtenerUsuarioLibro();
-  const base = u.perfil ?? u.cuenta;
+  const base = u.perfil;
 
   return (
     <div className="space-y-6">

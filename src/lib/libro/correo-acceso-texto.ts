@@ -9,6 +9,16 @@ import { EMAIL_COLORES } from "../email/colores";
 
 export type CorreoAcceso = { asunto: string; texto: string; html: string };
 
+/** Conserva el buzón verificado y da al libro su propio nombre visible. */
+export function remitenteLibro(configurado?: string): string {
+  const correo = configurado?.match(/^(?:[^<>\r\n]*<([^<>]+)>|([^<>]+))$/);
+  const direccion = (correo?.[1] ?? correo?.[2] ?? "").trim();
+  const buzon = /^[\w.+-]+@[\w.-]+\.[a-z]+$/i.test(direccion)
+    ? direccion
+    : "dictamenes@ceics-cutlajo.com";
+  return `Revisión por pares · Departamento de Clínicas <${buzon}>`;
+}
+
 export function construirCorreoAcceso(o: {
   enlace: string;
   tituloObra: string;

@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Barlow } from "next/font/google";
-import { Analytics } from "@vercel/analytics/next";
+import { AnaliticaComite } from "@/components/layout/AnaliticaComite";
 import "./globals.css";
 
 // Barlow para todo el sistema (titulares en pesos fuertes, cuerpo en
@@ -59,7 +59,7 @@ export default function RootLayout({
     <html lang="es" data-theme="light" className={barlow.variable}>
       <body>
         {children}
-        <Analytics />
+        <AnaliticaComite />
       </body>
     </html>
   );

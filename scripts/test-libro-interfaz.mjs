@@ -40,9 +40,25 @@ const dobles = {
     }),
   },
   "@/components/ui/toast": { useToast: () => ({}) },
-  "next/link": { __esModule: true, default: "a" },
-  "next/navigation": { useRouter: () => ({}) },
+  "@/lib/auth/actions": { logoutAction() {} },
+  "next/image": {
+    __esModule: true,
+    default: ({ src, alt }) => h("img", { src, alt }),
+  },
+  "next/link": {
+    __esModule: true,
+    default: "a",
+    useLinkStatus: () => ({ pending: false }),
+  },
+  "next/navigation": {
+    useRouter: () => ({}),
+    usePathname: () => ruta,
+    useSelectedLayoutSegment: () => segmento,
+  },
+  "@vercel/analytics/next": { Analytics: () => "analitica" },
 };
+let ruta = "/libro_IC_DRCBE";
+let segmento = "(libro)";
 const modulos = new Map();
 function cargar(ruta) {
   const archivo = [".ts", ".tsx"]
@@ -75,6 +91,54 @@ function cargar(ruta) {
   modulos.set(archivo, modulo.exports);
   return modulo.exports;
 }
+test("la analítica del comité excluye todo el grupo de rutas del libro", () => {
+  const { AnaliticaComite } = cargar(
+    raiz + "/components/layout/AnaliticaComite",
+  );
+  assert.equal(render(h(AnaliticaComite)), "");
+  for (segmento of ["(app)", "(auth)", "transparencia", "v"]) {
+    assert.equal(render(h(AnaliticaComite)), "analitica");
+  }
+  segmento = "(libro)";
+});
+
+test("los menús de CEICS y del libro no se enlazan y el acceso no precarga la otra identidad", () => {
+  const { Sidebar } = cargar(raiz + "/components/layout/Sidebar");
+  const { NavLibro } = cargar(base + "/(privado)/nav-libro");
+  const { FormularioAcceso } = cargar(
+    base + "/(publico)/ingresar/formulario-acceso",
+  );
+  const marco = cargar(base + "/(publico)/layout").default;
+  const acceso = render(h(marco, null, h(FormularioAcceso)));
+  assert.match(acceso, /Acceso exclusivo/);
+  assert.match(acceso, /type="email"[^>]*value=""/);
+  assert.doesNotMatch(acceso, /CEICS|comité|sesión abierta|type="password"/i);
+  for (const esCoordinador of [false, true]) {
+    const menu = render(h(NavLibro, { esCoordinador }));
+    assert.doesNotMatch(menu, /CEICS|comité|protocolo/i);
+    const enlaces = [...menu.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+    assert.equal(enlaces.length, esCoordinador ? 7 : 3);
+    assert.ok(
+      enlaces.every((url) => url === ruta || url.startsWith(ruta + "/")),
+    );
+    assert.equal(menu.includes("Asignar revisores"), esCoordinador);
+  }
+  ruta = "/dashboard";
+  const usuario = { nombre: "Prueba", cargo: "Prueba", iniciales: "P" };
+  for (const rol of [
+    "presidente",
+    "comite_secretario",
+    "comite_vocal",
+    "investigador",
+    "admin_sistema",
+  ]) {
+    const menu = render(h(Sidebar, { usuario, rol }));
+    assert.match(menu, /CEICS/);
+    assert.doesNotMatch(menu, /libro|capítulos|revisión por pares/i);
+  }
+  ruta = "/libro_IC_DRCBE";
+});
+
 const bienvenida = cargar(base + "/(privado)/bienvenida/page").default;
 const { PanelRevision } = cargar(
   base + "/(privado)/capitulo/[id]/panel-revision",
@@ -302,17 +366,22 @@ test("la carga permite PDF con autoría y conserva sus bytes", async () => {
     type: "application/pdf",
   });
   let recibido;
-  dobles["@/lib/supabase/client"] = {
-    createClient: () => ({
-      storage: {
-        from: () => ({
-          async uploadToSignedUrl(_ruta, _token, blob) {
-            recibido = await blob.arrayBuffer();
-            return { error: null };
-          },
-        }),
-      },
-    }),
+  dobles["@supabase/supabase-js"] = {
+    createClient: (_url, _clave, { auth }) => {
+      assert.equal(auth.persistSession, false);
+      assert.equal(auth.autoRefreshToken, false);
+      assert.equal(auth.detectSessionInUrl, false);
+      return {
+        storage: {
+          from: () => ({
+            async uploadToSignedUrl(_ruta, _token, blob) {
+              recibido = await blob.arrayBuffer();
+              return { error: null };
+            },
+          }),
+        },
+      };
+    },
   };
   dobles["@/lib/libro/coordinacion-actions"] = {
     prepararSubidaAction: async () => ({ ok: true, data: { version: 1 } }),

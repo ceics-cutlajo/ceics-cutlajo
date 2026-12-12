@@ -125,7 +125,7 @@ export async function generarActaRevisionPdf(
     titulo: `Acta ${datos.folio}`,
     autor: "Revisión por pares",
     asunto: `Acta de revisión por pares del capítulo ${datos.capitulo.numero}`,
-    creador: "Plataforma CEICS-CUTLAJO — módulo de revisión por pares",
+    creador: "Departamento de Clínicas · Revisión por pares",
   });
   const { regular, bold } = fonts;
 

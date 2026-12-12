@@ -6,8 +6,9 @@ import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import type { Database } from "@/types/database.types";
 import { RUTA_LIBRO, resolverRutaLibro } from "@/lib/libro/rutas";
-import { esCentroAdicional } from "@/lib/libro/correos";
+import { leerCredencial, leerMarca } from "@/lib/libro/confianza";
 import { META_ACCESO } from "@/lib/libro/constantes";
+import { COOKIE_LIBRO, esCookieComite, esCookieLibro } from "./proyectos";
 
 type CookieToSet = { name: string; value: string; options?: CookieOptions };
 
@@ -21,12 +22,26 @@ function esRutaPublica(pathname: string) {
 }
 
 export async function actualizarSesion(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  const libro = resolverRutaLibro(pathname);
+  if (libro && libro.canonica !== pathname) {
+    const url = request.nextUrl.clone();
+    url.pathname = libro.canonica;
+    return NextResponse.redirect(url, 308);
+  }
+
+  // Solo se refresca la sesión del proyecto solicitado. El navegador envía
+  // también las cookies de raíz en rutas del libro. No se reenvían al render.
+  for (const { name } of request.cookies.getAll()) {
+    if (libro ? esCookieComite(name) : esCookieLibro(name)) request.cookies.delete(name);
+  }
   let response = NextResponse.next({ request });
 
   const supabase = createServerClient<Database>(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      cookieOptions: libro ? COOKIE_LIBRO : undefined,
       cookies: {
         getAll() {
           return request.cookies.getAll();
@@ -47,19 +62,7 @@ export async function actualizarSesion(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const { pathname } = request.nextUrl;
-
-  // Sección del libro (revisión por pares): tiene su propio acceso y no pasa
-  // por las reglas del comité. Para cualquier otra dirección
-  // `resolverRutaLibro` devuelve null y todo sigue como siempre.
-  const libro = resolverRutaLibro(pathname);
   if (libro) {
-    // La dirección se acepta en mayúsculas o minúsculas; se lleva a su forma.
-    if (libro.canonica !== pathname) {
-      const url = request.nextUrl.clone();
-      url.pathname = libro.canonica;
-      return NextResponse.redirect(url, 308);
-    }
     if (!user && !libro.publica) {
       const url = request.nextUrl.clone();
       url.pathname = `${RUTA_LIBRO}/ingresar`;
@@ -70,15 +73,23 @@ export async function actualizarSesion(request: NextRequest) {
     return response;
   }
 
-  // Los perfiles exclusivos del libro no tienen ficha en el CEICS. Sin
-  // esta salida, /dashboard y /signup se redirigirían entre sí.
-  if (
-    pathname === "/dashboard" &&
-    user?.email &&
-    user.app_metadata?.[META_ACCESO] &&
-    esCentroAdicional(user.email)
-  ) {
-    return NextResponse.redirect(new URL(RUTA_LIBRO, request.url));
+  // Antes de separar los accesos, un enlace del libro podía quedar en la
+  // cookie raíz. Rechazar esa sesión, sin afectar otra del mismo correo
+  // obtenida en el comité ni desviar al usuario al libro.
+  const marca = leerMarca(user?.app_metadata?.[META_ACCESO]);
+  if (user && marca) {
+    const { data: { session } } = await supabase.auth.getSession();
+    const credencial = leerCredencial(session?.access_token);
+    if (!credencial?.sesionId || credencial.cuentaId !== user.id ||
+        marca.sesiones.includes(credencial.sesionId)) {
+      const antiguas = request.cookies.getAll().filter(({ name }) => esCookieComite(name));
+      for (const { name } of antiguas) request.cookies.delete(name);
+      const sinSesion = esRutaPublica(pathname)
+        ? NextResponse.next({ request })
+        : NextResponse.redirect(new URL("/login", request.url));
+      for (const { name } of antiguas) sinSesion.cookies.delete(name);
+      return sinSesion;
+    }
   }
 
   // Protección: si no es ruta pública y no hay usuario, mandar a /login

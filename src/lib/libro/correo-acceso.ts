@@ -6,10 +6,9 @@
  * El enlace es una llave de entrada: NUNCA se escribe en la bitácora.
  */
 import { enviarConReintento } from "@/lib/email/throttle";
-import { construirCorreoAcceso } from "./correo-acceso-texto";
+import { construirCorreoAcceso, remitenteLibro } from "./correo-acceso-texto";
 
 const RESEND_API_URL = "https://api.resend.com/emails";
-const RESEND_FROM_DEFAULT = "CEICS CUTLAJO <dictamenes@ceics-cutlajo.com>";
 
 export type ResultadoCorreoAcceso =
   | { ok: true; enviado: boolean }
@@ -39,7 +38,7 @@ export async function enviarCorreoAcceso(o: {
     return { ok: false, error: "Desvío de correos activo" };
   }
 
-  const from = process.env.RESEND_FROM ?? RESEND_FROM_DEFAULT;
+  const from = remitenteLibro(process.env.LIBRO_RESEND_FROM ?? process.env.RESEND_FROM);
   const destinatario = o.para;
   const correo = construirCorreoAcceso({
     enlace: o.enlace,

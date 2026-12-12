@@ -100,7 +100,7 @@ function acciones() {
         throw Error("redirección " + ruta);
       },
     },
-    "@/lib/supabase/server": { createClient: async () => navegador },
+    "@/lib/supabase/server": { crearClienteLibro: async () => navegador },
     "@/lib/supabase/admin": { createAdminClient: () => admin },
     "./correo-acceso": {
       async enviarCorreoAcceso({ enlace, para }) {
@@ -212,9 +212,16 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
   await t.test(
     "sin invitación no se envía el enlace, aun con registro abierto",
     async () => {
-      assert.deepEqual(await pedir("sin.asignacion@cualtos.udg.mx"), {
-        ok: true,
-      });
+      for (const centro of [
+        "cualtos",
+        "academicos",
+        "alumnos",
+        "cutlajomulco",
+      ]) {
+        assert.deepEqual(await pedir(`sin.asignacion@${centro}.udg.mx`), {
+          ok: true,
+        });
+      }
       assert.equal((await pedir("incorrecto@cualtos.udg")).ok, false);
       assert.equal(a.buzon.length, 0);
     },
@@ -805,14 +812,19 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
     },
   );
   await t.test(
-    "el perfil de coordinación previo conserva su cuenta y rol originales",
+    "coordinación usa un perfil independiente aunque ya tenga ficha en el comité",
     async () => {
       const email = fixture.libro_equipo[0].email;
       a.cambiar(coordinacion);
+      const previo = await a.obtenerSesionLibro();
+      assert.equal(previo.perfil, null);
+      assert.equal(previo.usuarioId, null);
+      assert.ok(!("cuenta" in previo));
       assert.equal((await a.guardarMisDatosAction(datos)).ok, true);
       const perfil = fixture.libro_perfiles.find((p) => p.email === email);
-      assert.equal(
-        perfil.usuario_ceics_id,
+      assert.equal(perfil.usuario_ceics_id, null);
+      assert.notEqual(
+        perfil.usuario_id,
         usuarios.find((u) => u.email === email).id,
       );
       assert.deepEqual(fixture.usuarios, usuarios);
@@ -831,30 +843,51 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
     },
   );
   await t.test(
-    "alta de un dominio original con el registro abierto",
+    "un perfil anterior del libro conserva su identidad y su firma al desvincularse",
+    async () => {
+      a.cambiar(coordinacion);
+      const email = fixture.libro_equipo[0].email;
+      const id = usuarios.find((u) => u.email === email).id;
+      const anterior = fixture.libro_perfiles.find((p) => p.email === email);
+      Object.assign(anterior, {
+        usuario_id: id,
+        usuario_ceics_id: id,
+        firma_storage_path: "firmas/previa.png",
+      });
+      assert.equal((await a.guardarMisDatosAction(datos)).ok, true);
+      const actual = fixture.libro_perfiles.find((p) => p.email === email);
+      assert.equal(actual.usuario_ceics_id, null);
+      assert.equal(actual.usuario_id, id);
+      assert.equal(actual.firma_storage_path, "firmas/previa.png");
+      assert.deepEqual(fixture.usuarios, usuarios);
+      assert.deepEqual(fixture.usuario_roles, roles);
+    },
+  );
+  await t.test(
+    "un correo de académicos no crea usuario ni rol en CEICS",
     async () => {
       fixture.libro_config[0].registro_abierto = true;
       const email = "local.ficticio@academicos.udg.mx";
+      fixture.libro_equipo.push({ email });
       await entrar(email);
       assert.equal((await a.guardarMisDatosAction(datos)).ok, true);
       const u = await a.obtenerSesionLibro();
       assert.ok(u.perfil);
       assert.equal(
-        u.usuarioId,
-        fixture.usuarios.find((v) => v.email === email).id,
+        fixture.libro_perfiles.find((p) => p.email === email).usuario_ceics_id,
+        null,
       );
-      assert.ok(
-        fixture.usuario_roles.some(
-          (r) => r.usuario_id === u.usuarioId && r.rol === "investigador",
-        ),
-      );
+      assert.deepEqual(fixture.usuarios, usuarios);
+      assert.deepEqual(fixture.usuario_roles, roles);
+      fixture.libro_equipo.pop();
+      assert.equal(await a.obtenerSesionLibro(), null);
     },
   );
   await t.test(
     "la sesión previa espera la aceptación y no permite firmar por otra cuenta",
     async () => {
       const email = "local.ficticio@academicos.udg.mx";
-      assert.equal((await a.obtenerSesionLibro()).email, email);
+      assert.equal(await a.obtenerSesionLibro(), null);
       fixture.libro_asignaciones.push({
         id: randomUUID(),
         revisor_email: email,

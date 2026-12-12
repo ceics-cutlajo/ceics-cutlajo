@@ -74,7 +74,14 @@ const { limpiarFirma } = cargar("src/lib/libro/firma-imagen.ts");
 const { revisarFirmaPng } = cargar("src/lib/libro/firma-png.ts");
 const { generarDictamenEditorialPdf }=cargar("src/lib/libro/acta/generar-dictamen-editorial.ts");
 const { generarActaRevisionPdf } = cargar("src/lib/libro/acta/generar-acta-revision.ts");
-const { construirCorreoAcceso } = cargar("src/lib/libro/correo-acceso-texto.ts");
+const { construirCorreoAcceso, remitenteLibro } = cargar("src/lib/libro/correo-acceso-texto.ts");
+
+test("el libro conserva el buzón verificado y lleva su propio remitente", () => {
+  const previsto = "Revisión por pares · Departamento de Clínicas <pruebas@example.org>";
+  assert.equal(remitenteLibro("CEICS <pruebas@example.org>"), previsto);
+  assert.equal(remitenteLibro("pruebas@example.org"), previsto);
+  assert.equal(remitenteLibro("a@b.mx\r\nOtra: c@d.mx"), remitenteLibro());
+});
 const { PDFDocument, PDFDict, PDFName, PDFStream } = require("pdf-lib");
 const leerPdf = require("pdf-parse/lib/pdf-parse.js");
 
@@ -453,7 +460,7 @@ test("la lista admite centros y detecta en qué renglón falta el dominio comple
   ]);
 });
 
-test("CUAltos requiere asignación vigente o equipo, incluso con perfil y registro abierto", async () => {
+test("el perfil por sí solo no da acceso en ningún centro de la UDG", async () => {
   const correo = "revisor@cualtos.udg.mx";
   const filas = { libro_perfiles: [{email: correo}], libro_equipo: [],
     libro_asignaciones: [{ revisor_email: correo, activa: false }] };
@@ -466,21 +473,19 @@ test("CUAltos requiere asignación vigente o equipo, incluso con perfil y regist
       limit(n) { return { data: datos.slice(0, n) }; },
     };
   }};
-  for (const abierto of [true, false]) {
-    assert.equal(await admiteAccesoLibro(admin, correo, abierto), false);
+  for (const dominio of ["academicos", "alumnos", "cutlajomulco", "cualtos"]) {
+    const email = `revisor@${dominio}.udg.mx`;
+    filas.libro_perfiles[0].email = email;
+    filas.libro_asignaciones[0].revisor_email = email;
+    assert.equal(await admiteAccesoLibro(admin, email), false);
     filas.libro_asignaciones[0].activa = true;
-    assert.equal(await admiteAccesoLibro(admin, correo, abierto), true);
-    assert.equal(await admiteAccesoLibro(admin, "otro@cualtos.udg.mx", abierto), false);
+    assert.equal(await admiteAccesoLibro(admin, email), true);
+    assert.equal(await admiteAccesoLibro(admin, "otro@cualtos.udg.mx"), false);
     filas.libro_asignaciones[0].activa = false;
-    filas.libro_equipo.push({ email: correo });
-    assert.equal(await admiteAccesoLibro(admin, correo, abierto), true);
+    filas.libro_equipo.push({ email });
+    assert.equal(await admiteAccesoLibro(admin, email), true);
     filas.libro_equipo.pop();
   }
-  const previo = "uno@academicos.udg.mx";
-  assert.equal(await admiteAccesoLibro(admin, previo, true), true);
-  assert.equal(await admiteAccesoLibro(admin, previo, false), false);
-  filas.libro_perfiles.push({email: previo});
-  assert.equal(await admiteAccesoLibro(admin, previo, false), true);
 });
 
 test("el estado de cada revisor en el tablero", () => {

@@ -194,6 +194,18 @@ export async function recuperarContrasenaAction(
   }
   const email = parsed.data.toLowerCase().trim();
 
+  // La existencia de una identidad en Auth no implica un alta en CEICS.
+  // Evitar el envío de una recuperación del comité a un revisor sin ficha.
+  const { data: perfil, error: errorPerfil } = await createAdminClient()
+    .from("usuarios")
+    .select("id")
+    .eq("email", email)
+    .maybeSingle();
+  if (errorPerfil) {
+    return { ok: false, error: "No pudimos revisar tu solicitud. Intenta de nuevo." };
+  }
+  if (!perfil) return { ok: true };
+
   const supabase = await createClient();
   const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
   const { error } = await supabase.auth.resetPasswordForEmail(email, {
@@ -209,7 +221,8 @@ export async function recuperarContrasenaAction(
 
 export async function logoutAction() {
   const supabase = await createClient();
-  await supabase.auth.signOut();
+  // El cierre afecta solo a esta sesión, aunque el mismo correo revise un libro.
+  await supabase.auth.signOut({ scope: "local" });
   redirect("/login");
 }
 

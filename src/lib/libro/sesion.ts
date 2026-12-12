@@ -6,8 +6,8 @@
  *
  * Los permisos del libro no usan los roles del comité:
  *   - Coordinación (acceso total): correos en `libro_equipo`.
- *   - Revisor: cualquier cuenta institucional; solo ve los capítulos que
- *     tenga asignados por correo en `libro_asignaciones`.
+ *   - Revisor: cuenta institucional con asignación activa que ha aceptado
+ *     la invitación. Solo ve sus capítulos en `libro_asignaciones`.
  * La base se consulta con el cliente de servicio y se filtra aquí, por el
  * correo de la sesión ya verificada (mismo criterio que ADR-011).
  *
@@ -20,10 +20,10 @@
  */
 import { cache } from "react";
 import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { crearClienteLibro } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { META_ACCESO } from "./constantes";
-import { esCentroAdicional, esCorreoLibro } from "./correos";
+import { esCorreoLibro } from "./correos";
 import { estadoInvitacion } from "./invitacion";
 import { leerCredencial, leerMarca, sesionDeConfianza } from "./confianza";
 import { RUTA_LIBRO } from "./rutas";
@@ -34,15 +34,8 @@ export type UsuarioLibro = {
   email: string;
   /** Identificador de la cuenta en el servicio de acceso. */
   authId: string;
-  /** Identificador del perfil del libro. En los dominios del CEICS coincide con usuarios.id. */
+  /** Identificador propio del perfil en libro_perfiles. */
   usuarioId: string | null;
-  /** Datos de la cuenta en la plataforma, si ya existía. */
-  cuenta: {
-    nombre: string;
-    apellido_paterno: string;
-    apellido_materno: string | null;
-    codigo_udg: string;
-  } | null;
   perfil: PerfilLibro | null;
   esCoordinador: boolean;
 };
@@ -58,17 +51,12 @@ const COLUMNAS_PERFIL =
 type LecturaSesion = {
   usuario: UsuarioLibro | null;
   requiereAceptar?: boolean;
-  /**
-   * Correo de una sesión de la plataforma que esta sección no acepta porque
-   * no la abrió la sección con un enlace suyo.
-   */
-  pendienteDeEnlace: string | null;
 };
 
-const SIN_SESION: LecturaSesion = { usuario: null, pendienteDeEnlace: null };
+const SIN_SESION: LecturaSesion = { usuario: null };
 
 const leerSesion = cache(async (): Promise<LecturaSesion> => {
-  const supabase = await createClient();
+  const supabase = await crearClienteLibro();
 
   // UNA sola lectura de la sesión. De la cookie solo se toma la credencial; lo
   // demás que trae (vencimiento, datos de la cuenta) no va firmado y no se
@@ -95,17 +83,11 @@ const leerSesion = cache(async (): Promise<LecturaSesion> => {
   const appMetadata = (user.app_metadata ?? {}) as Record<string, unknown>;
   const marca = leerMarca(appMetadata[META_ACCESO]);
   if (!sesionDeConfianza(credencial, marca, email)) {
-    return { usuario: null, pendienteDeEnlace: email };
+    return SIN_SESION;
   }
 
   const admin = createAdminClient();
-  const centro = esCentroAdicional(email);
-  const [cuenta, perfil, equipo, invitacion] = await Promise.all([
-    centro ? null : admin
-      .from("usuarios")
-      .select("id, nombre, apellido_paterno, apellido_materno, codigo_udg")
-      .eq("email", email)
-      .maybeSingle(),
+  const [perfil, equipo, invitacion] = await Promise.all([
     admin
       .from("libro_perfiles")
       .select(COLUMNAS_PERFIL)
@@ -117,26 +99,17 @@ const leerSesion = cache(async (): Promise<LecturaSesion> => {
 
   // Una sesión ya abierta pierde el acceso al retirar la última asignación.
   if (invitacion === "error") return SIN_SESION;
-  if (centro && !equipo.data && invitacion === "sin_asignacion") return SIN_SESION;
+  if (!equipo.data && invitacion === "sin_asignacion") return SIN_SESION;
 
   return {
     requiereAceptar: invitacion === "pendiente",
     usuario: {
       email,
       authId: user.id,
-      usuarioId: perfil.data?.usuario_id ?? cuenta?.data?.id ?? null,
-      cuenta: cuenta?.data
-        ? {
-            nombre: cuenta.data.nombre,
-            apellido_paterno: cuenta.data.apellido_paterno,
-            apellido_materno: cuenta.data.apellido_materno,
-            codigo_udg: cuenta.data.codigo_udg,
-          }
-        : null,
+      usuarioId: perfil.data?.usuario_id ?? null,
       perfil: (perfil.data as PerfilLibro | null) ?? null,
       esCoordinador: !!equipo.data,
     },
-    pendienteDeEnlace: null,
   };
 });
 
@@ -150,14 +123,6 @@ export async function obtenerSesionLibro(): Promise<UsuarioLibro | null> {
 export async function invitacionPendiente() {
   const { requiereAceptar, usuario } = await leerSesion();
   return requiereAceptar && usuario ? { email: usuario.email, authId: usuario.authId } : null;
-}
-
-/**
- * Para la página de acceso: correo de quien ya tiene sesión en la plataforma
- * pero debe confirmar su correo con un enlace para entrar a esta sección.
- */
-export async function correoPendienteDeEnlace(): Promise<string | null> {
-  return (await leerSesion()).pendienteDeEnlace;
 }
 
 /** Para páginas: sin sesión, al acceso del libro. */
@@ -221,15 +186,8 @@ export function nombrePerfilConGrado(p: PerfilLibro): string {
   return nombreConGrado(p.grado, nombrePerfil(p));
 }
 
-/** Cómo saludar a quien entró (con datos del libro o de su cuenta). */
+/** Cómo saludar a quien entró (solo con datos del libro). */
 export function nombreVisible(u: UsuarioLibro): string {
   if (u.perfil) return nombrePerfilConGrado(u.perfil);
-  if (u.cuenta) {
-    return componerNombre(
-      u.cuenta.nombre,
-      u.cuenta.apellido_paterno,
-      u.cuenta.apellido_materno,
-    );
-  }
   return u.email;
 }

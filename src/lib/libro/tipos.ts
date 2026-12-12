@@ -14,7 +14,6 @@ export type ConfigLibro = {
   prefijo_folio: string;
   lema_anual: string;
   declaracion_revisor: string;
-  registro_abierto: boolean;
   tope_correos_dia: number;
 };
 

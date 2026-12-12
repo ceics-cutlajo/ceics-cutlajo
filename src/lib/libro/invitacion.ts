@@ -1,11 +1,9 @@
 import { idEvento } from "./id-evento";
 import type { createAdminClient } from "@/lib/supabase/admin";
-import { esCentroAdicional, esCorreoLibro } from "./correos";
+import { esCorreoLibro } from "./correos";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
-/** Los centros adicionales siempre requieren una asignación activa o alta en el equipo.
- * Se comprueba al pedir un enlace, al canjearlo y al volver con una sesión abierta. */
 export async function tieneAsignacion(admin: Admin, email: string): Promise<boolean> {
   const { data, error } = await admin
     .from("libro_asignaciones")
@@ -16,20 +14,17 @@ export async function tieneAsignacion(admin: Admin, email: string): Promise<bool
   return !error && !!data?.length;
 }
 
+/** Todos los dominios requieren una asignación activa o alta en el equipo. */
 export async function admiteAccesoLibro(
   admin: Admin,
   email: string,
-  registroAbierto: boolean,
 ): Promise<boolean> {
   if (!esCorreoLibro(email)) return false;
-  const centro = esCentroAdicional(email);
-  if (!centro && registroAbierto) return true;
-  const [equipo, asignado, perfil] = await Promise.all([
+  const [equipo, asignado] = await Promise.all([
     admin.from("libro_equipo").select("email").eq("email", email).maybeSingle(),
     tieneAsignacion(admin, email),
-    centro ? null : admin.from("libro_perfiles").select("email").eq("email", email).maybeSingle(),
   ]);
-  return !!equipo.data || asignado || !!perfil?.data;
+  return !!equipo.data || asignado;
 }
 
 export const EVENTO_ACEPTACION = "invitacion_aceptada";

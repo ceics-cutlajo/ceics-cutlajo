@@ -4,15 +4,14 @@
  * Entrada a la sección del libro: SOLO con un enlace al correo institucional.
  * No hay entrada con contraseña (ver `confianza.ts`).
  *
- * Es independiente del acceso del comité (`src/lib/auth/actions.ts` no se
- * toca): el enlace se genera en el servidor, viaja por el servicio de correo
+ * El enlace se genera en el servidor, viaja por el servicio de correo
  * de la plataforma y se confirma con un botón en `/confirmar`, de modo que
  * funciona en cualquier dispositivo y los filtros de correo no lo consumen.
  */
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
+import { crearClienteLibro } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { correoLibroSchema } from "./correos";
 import { aceptarInvitacion, admiteAccesoLibro, estadoInvitacion } from "./invitacion";
@@ -33,7 +32,7 @@ import { registrarEvento, urlBase } from "./bitacora";
 import type { ResultadoAccion } from "./tipos";
 
 const EVENTO_CORREO = "correo_acceso";
-/** Petición que no genera correo (registro cerrado y correo sin invitación). */
+/** Petición que no genera correo porque la persona no tiene acceso. */
 const EVENTO_OMITIDO = "correo_acceso_omitido";
 const EVENTO_TOPE = "correo_acceso_tope";
 
@@ -85,7 +84,7 @@ export async function solicitarEnlaceAction(
     "No se pudo preparar tu enlace de acceso. Intenta de nuevo en unos minutos.";
 
   // Misma respuesta y topes para quien no está invitado, sin enviar correo.
-  const invitado = await admiteAccesoLibro(admin, email, config.registro_abierto);
+  const invitado = await admiteAccesoLibro(admin, email);
 
   // El intento se anota ANTES de contar: así dos peticiones simultáneas se ven
   // una a la otra y los topes no se rebasan por llegar al mismo tiempo. Si la
@@ -271,7 +270,7 @@ export async function confirmarAccesoAction(
     return { ok: false, error: vencido };
   }
 
-  const supabase = await createClient();
+  const supabase = await crearClienteLibro();
   const { data, error } = await supabase.auth.verifyOtp({
     token_hash: parsed.data.token_hash,
     type: parsed.data.type as TipoEnlace,
@@ -292,7 +291,7 @@ export async function confirmarAccesoAction(
   const config = await obtenerConfigLibro();
   if (
     deLaCuenta &&
-    (!config || !(await admiteAccesoLibro(createAdminClient(), correo, config.registro_abierto)))
+    (!config || !(await admiteAccesoLibro(createAdminClient(), correo)))
   ) {
     // La invitación pudo retirarse desde que se envió el correo.
     await supabase.auth.signOut({ scope: "local" });
@@ -348,8 +347,8 @@ export async function aceptarInvitacionAction(datos: FormData): Promise<void> {
 }
 
 export async function salirLibroAction(): Promise<void> {
-  const supabase = await createClient();
-  await supabase.auth.signOut();
+  const supabase = await crearClienteLibro();
+  await supabase.auth.signOut({ scope: "local" });
   revalidatePath(RUTA_LIBRO, "layout");
   redirect(`${RUTA_LIBRO}/ingresar`);
 }

@@ -48,7 +48,7 @@ export const obtenerConfigLibro = cache(
     const { data, error } = await admin
       .from("libro_config")
       .select(
-        "titulo_obra, encabezado_linea3, adscripcion_revisores, cargo_revisor_linea, prefijo_folio, lema_anual, declaracion_revisor, registro_abierto, tope_correos_dia",
+        "titulo_obra, encabezado_linea3, adscripcion_revisores, cargo_revisor_linea, prefijo_folio, lema_anual, declaracion_revisor, tope_correos_dia",
       )
       .eq("id", 1)
       .maybeSingle();

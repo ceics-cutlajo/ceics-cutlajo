@@ -11,19 +11,11 @@ import { Spinner } from "@/components/ui/spinner";
  * contraseña; en el mismo navegador la sesión se conserva, y al cambiar de
  * equipo o cerrar sesión se pide otro enlace.
  */
-export function FormularioAcceso({
-  correoConSesion,
-}: {
-  /**
-   * Correo de quien ya tiene sesión en la plataforma, pero no una abierta por
-   * esta sección (aquí siempre se entra con un enlace).
-   */
-  correoConSesion: string | null;
-}) {
+export function FormularioAcceso() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [enviadoA, setEnviadoA] = useState<string | null>(null);
-  const [correo, setCorreo] = useState(correoConSesion ?? "");
+  const [correo, setCorreo] = useState("");
 
   async function pedirEnlace(formData: FormData) {
     setPending(true);
@@ -45,8 +37,7 @@ export function FormularioAcceso({
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-ink-600">
               Si tu correo tiene acceso, recibirás un enlace en <strong>{enviadoA}</strong>. Ábrelo
-              desde tu correo institucional y pulsa «Confirmar mi correo y
-              entrar».
+              y sigue las instrucciones para entrar.
             </p>
           </div>
         </div>
@@ -76,17 +67,10 @@ export function FormularioAcceso({
           Revisión por pares
         </h1>
         <p className="mt-1 text-sm text-ink-500">
-          Acceso para revisores con correo institucional de la Universidad de
-          Guadalajara.
+          Acceso exclusivo para coordinación y revisores con capítulos asignados.
+          Usa tu correo institucional de la Universidad de Guadalajara.
         </p>
       </div>
-
-      {correoConSesion && !error && (
-        <Aviso tono="info" compacto>
-          Ya tienes sesión en la plataforma como <strong>{correoConSesion}</strong>.
-          A esta sección se entra con un enlace a tu correo: pídelo aquí.
-        </Aviso>
-      )}
 
       {error && (
         <Aviso tono="error" compacto>
@@ -119,9 +103,8 @@ export function FormularioAcceso({
             autoComplete="email"
           />
           <p className="mt-1 text-xs text-ink-500">
-            Usa el correo de tu asignación. Para CUAltos (@cualtos.udg.mx) y
-            otros centros de la UDG fuera de CUTlajomulco se necesita una
-            asignación vigente o pertenecer al equipo de coordinación.
+            Escribe el correo al que recibiste la invitación, incluido el
+            dominio de tu centro universitario.
           </p>
         </div>
         <button type="submit" disabled={pending} aria-busy={pending} className="btn-primary w-full">

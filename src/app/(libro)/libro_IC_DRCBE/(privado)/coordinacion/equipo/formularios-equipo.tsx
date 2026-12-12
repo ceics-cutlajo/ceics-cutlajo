@@ -221,22 +221,11 @@ export function FormularioAjustes({ config }: { config: ConfigLibro }) {
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <label className="flex items-start gap-3 text-sm leading-relaxed text-ink-700">
-          <input
-            type="checkbox"
-            name="registro_abierto"
-            value="si"
-            defaultChecked={config.registro_abierto}
-            className="mt-1 h-4 w-4 shrink-0 accent-[var(--accent)]"
-          />
-          <span>
-            <span className="font-medium text-ink-800">Registro abierto.</span>{" "}
-            Permite el registro libre con @academicos.udg.mx, @alumnos.udg.mx
-            y @cutlajomulco.udg.mx. Al cerrarlo, esos correos requieren registro
-            previo, asignación o pertenecer al equipo. Para CUAltos y los demás
-            centros siempre se exige una asignación vigente o pertenecer al equipo.
-          </span>
-        </label>
+        <p className="text-sm leading-relaxed text-ink-700">
+          <strong>Acceso por invitación.</strong> Solo entra el equipo de
+          coordinación y quien tiene capítulos asignados. Al retirar la última
+          asignación se cierra el acceso del revisor.
+        </p>
         <div>
           <label htmlFor="tope_correos_dia" className={etiqueta}>
             Tope de correos de acceso por día
