@@ -36,15 +36,26 @@ export function esCentroAdicional(email: string): boolean {
   return CENTROS.has(dominio) && !DOMINIOS_PERMITIDOS.some((d) => d === dominio);
 }
 
-export const correoLibroSchema = z
+const correoInstitucional = z
   .string()
   .transform(normalizarCorreo)
   .pipe(z.string().max(254, "Correo demasiado largo").email("Correo inválido"))
-  .refine(correoSinAlias, "Escribe tu correo institucional tal cual, sin «+etiqueta».")
-  .refine(
-    (email) => DOMINIOS_PERMITIDOS.some((d) => email.endsWith("@" + d)) || esCentroAdicional(email),
-    "Escribe un correo institucional UDG con el dominio completo, por ejemplo @cualtos.udg.mx.",
-  );
+  .refine(correoSinAlias, "Escribe tu correo institucional tal cual, sin «+etiqueta».");
+
+function dominioUdg(email: string): boolean {
+  return DOMINIOS_PERMITIDOS.some((d) => email.endsWith("@" + d)) || esCentroAdicional(email);
+}
+
+// La asignación de capítulos y las altas desde la interfaz siguen limitadas a la UDG.
+const correoLibroSchema = correoInstitucional.refine(dominioUdg);
+
+// Solo para el ingreso. Los externos requieren una fila exacta en libro_equipo
+// al solicitar el enlace, canjearlo y usar la sesión. Nunca basta el dominio.
+const DOMINIOS_COORDINACION = new Set(["arizona.edu", "hcg.gob.mx"]);
+export const correoAccesoLibroSchema = correoInstitucional.refine(
+  (email) => dominioUdg(email) || DOMINIOS_COORDINACION.has(email.split("@")[1]),
+  "Escribe tu correo institucional autorizado con el dominio completo.",
+);
 
 export function esCorreoLibro(email: string): boolean {
   return correoLibroSchema.safeParse(email).success;

@@ -44,7 +44,7 @@ export function FormularioAcceso() {
         <Aviso tono="info" compacto>
           El enlace sirve una sola vez y vence en poco tiempo. Si no llega en
           unos minutos, revisa la carpeta de correo no deseado y confirma con
-          la coordinación qué correo tiene asignado tu capítulo.
+          la coordinación qué correo está registrado.
         </Aviso>
         <button
           type="button"
@@ -68,7 +68,6 @@ export function FormularioAcceso() {
         </h1>
         <p className="mt-1 text-sm text-ink-500">
           Acceso exclusivo para coordinación y revisores con capítulos asignados.
-          Usa tu correo institucional de la Universidad de Guadalajara.
         </p>
       </div>
 
@@ -103,8 +102,8 @@ export function FormularioAcceso() {
             autoComplete="email"
           />
           <p className="mt-1 text-xs text-ink-500">
-            Escribe el correo al que recibiste la invitación, incluido el
-            dominio de tu centro universitario.
+            Escribe el correo registrado en el equipo de coordinación o el
+            que recibió la invitación para revisar capítulos.
           </p>
         </div>
         <button type="submit" disabled={pending} aria-busy={pending} className="btn-primary w-full">

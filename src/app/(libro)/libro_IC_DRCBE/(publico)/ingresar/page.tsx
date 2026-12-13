@@ -18,7 +18,13 @@ export default async function IngresarPage({
     obtenerSesionLibro(),
   ]);
   if (await invitacionPendiente()) redirect(`${RUTA_LIBRO}/aceptar`);
-  if (sesion) redirect(destinoSeguroLibro(sp.redirect));
+  if (sesion) {
+    const destino = destinoSeguroLibro(sp.redirect);
+    if (sesion.esCoordinador && destino === RUTA_LIBRO) {
+      redirect(`${RUTA_LIBRO}/coordinacion`);
+    }
+    redirect(destino);
+  }
 
   return <FormularioAcceso />;
 }

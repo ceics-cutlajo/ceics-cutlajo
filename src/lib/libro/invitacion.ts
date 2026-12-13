@@ -1,6 +1,6 @@
 import { idEvento } from "./id-evento";
 import type { createAdminClient } from "@/lib/supabase/admin";
-import { esCorreoLibro } from "./correos";
+import { correoAccesoLibroSchema, esCorreoLibro } from "./correos";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -14,17 +14,22 @@ export async function tieneAsignacion(admin: Admin, email: string): Promise<bool
   return !error && !!data?.length;
 }
 
-/** Todos los dominios requieren una asignación activa o alta en el equipo. */
-export async function admiteAccesoLibro(
+/** Misma regla al pedir y canjear enlaces y al consultar una sesión abierta. */
+export function rolLibro(email: string, equipo: boolean, asignado: boolean) {
+  if (!correoAccesoLibroSchema.safeParse(email).success) return null;
+  if (equipo) return "coordinacion";
+  return asignado && esCorreoLibro(email) ? "revisor" : null;
+}
+
+export async function consultarAccesoLibro(
   admin: Admin,
   email: string,
-): Promise<boolean> {
-  if (!esCorreoLibro(email)) return false;
+) {
   const [equipo, asignado] = await Promise.all([
     admin.from("libro_equipo").select("email").eq("email", email).maybeSingle(),
     tieneAsignacion(admin, email),
   ]);
-  return !!equipo.data || asignado;
+  return rolLibro(email, !equipo.error && !!equipo.data, asignado);
 }
 
 export const EVENTO_ACEPTACION = "invitacion_aceptada";

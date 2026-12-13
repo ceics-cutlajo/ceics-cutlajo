@@ -23,8 +23,7 @@ import { redirect } from "next/navigation";
 import { crearClienteLibro } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { META_ACCESO } from "./constantes";
-import { esCorreoLibro } from "./correos";
-import { estadoInvitacion } from "./invitacion";
+import { estadoInvitacion, rolLibro } from "./invitacion";
 import { leerCredencial, leerMarca, sesionDeConfianza } from "./confianza";
 import { RUTA_LIBRO } from "./rutas";
 import { componerNombre, nombreConGrado, normalizarCorreo } from "./reglas";
@@ -78,7 +77,6 @@ const leerSesion = cache(async (): Promise<LecturaSesion> => {
     return SIN_SESION;
   }
   const email = normalizarCorreo(user.email);
-  if (!esCorreoLibro(email)) return SIN_SESION;
 
   const appMetadata = (user.app_metadata ?? {}) as Record<string, unknown>;
   const marca = leerMarca(appMetadata[META_ACCESO]);
@@ -97,9 +95,10 @@ const leerSesion = cache(async (): Promise<LecturaSesion> => {
     estadoInvitacion(admin, email, user.id),
   ]);
 
-  // Una sesión ya abierta pierde el acceso al retirar la última asignación.
+  // Volver a comprobar el equipo incluso si el navegador conserva la sesión.
   if (invitacion === "error") return SIN_SESION;
-  if (!equipo.data && invitacion === "sin_asignacion") return SIN_SESION;
+  const rol = rolLibro(email, !equipo.error && !!equipo.data, invitacion !== "sin_asignacion");
+  if (!rol) return SIN_SESION;
 
   return {
     requiereAceptar: invitacion === "pendiente",
@@ -108,7 +107,7 @@ const leerSesion = cache(async (): Promise<LecturaSesion> => {
       authId: user.id,
       usuarioId: perfil.data?.usuario_id ?? null,
       perfil: (perfil.data as PerfilLibro | null) ?? null,
-      esCoordinador: !!equipo.data,
+      esCoordinador: rol === "coordinacion",
     },
   };
 });

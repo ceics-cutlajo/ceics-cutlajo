@@ -13,8 +13,8 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { crearClienteLibro } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { correoLibroSchema } from "./correos";
-import { aceptarInvitacion, admiteAccesoLibro, estadoInvitacion } from "./invitacion";
+import { correoAccesoLibroSchema } from "./correos";
+import { aceptarInvitacion, consultarAccesoLibro, estadoInvitacion } from "./invitacion";
 import { invitacionPendiente } from "./sesion";
 import {
   CORREO_ACCESO_MAX_POR_PERSONA_DIA,
@@ -62,7 +62,7 @@ async function anotarTopeAlcanzado(admin: Admin): Promise<void> {
 export async function solicitarEnlaceAction(
   formData: FormData,
 ): Promise<ResultadoAccion> {
-  const parsed = correoLibroSchema.safeParse(formData.get("email") ?? "");
+  const parsed = correoAccesoLibroSchema.safeParse(formData.get("email") ?? "");
   if (!parsed.success) {
     return {
       ok: false,
@@ -84,7 +84,7 @@ export async function solicitarEnlaceAction(
     "No se pudo preparar tu enlace de acceso. Intenta de nuevo en unos minutos.";
 
   // Misma respuesta y topes para quien no está invitado, sin enviar correo.
-  const invitado = await admiteAccesoLibro(admin, email);
+  const invitado = (await consultarAccesoLibro(admin, email)) !== null;
 
   // El intento se anota ANTES de contar: así dos peticiones simultáneas se ven
   // una a la otra y los topes no se rebasan por llegar al mismo tiempo. Si la
@@ -289,13 +289,12 @@ export async function confirmarAccesoAction(
     parsed.data.k,
   );
   const config = await obtenerConfigLibro();
-  if (
-    deLaCuenta &&
-    (!config || !(await admiteAccesoLibro(createAdminClient(), correo)))
-  ) {
+  const admin = createAdminClient();
+  const rol = deLaCuenta && config ? await consultarAccesoLibro(admin, correo) : null;
+  if (deLaCuenta && !rol) {
     // La invitación pudo retirarse desde que se envió el correo.
     await supabase.auth.signOut({ scope: "local" });
-    return { ok: false, error: "No se pudo completar tu acceso. Confirma tu asignación con la coordinación." };
+    return { ok: false, error: "No se pudo completar tu acceso. Confirma tu correo con la coordinación." };
   }
   const anotado =
     deLaCuenta &&
@@ -322,7 +321,6 @@ export async function confirmarAccesoAction(
     };
   }
 
-  const admin = createAdminClient();
   const estado = await estadoInvitacion(admin, correo, data.user.id);
   revalidatePath(RUTA_LIBRO, "layout");
   if (estado === "error") redirect(`${RUTA_LIBRO}/aceptar?error=1`);
@@ -332,6 +330,7 @@ export async function confirmarAccesoAction(
       redirect(`${RUTA_LIBRO}/aceptar?error=1`);
     }
   }
+  if (rol === "coordinacion") redirect(`${RUTA_LIBRO}/coordinacion`);
   redirect(`${RUTA_LIBRO}/bienvenida`);
 }
 

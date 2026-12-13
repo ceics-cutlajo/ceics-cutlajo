@@ -184,13 +184,13 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
     if (campos.get("invitacion") === "1") campos.set("aceptar", "si");
     return a.confirmarAccesoAction(campos);
   };
-  const entrar = async (email) => {
+  const entrar = async (email, destino = "bienvenida") => {
     const navegador = a.cambiar();
     assert.deepEqual(await pedir(email), { ok: true });
     assert.equal(a.buzon.at(-1).para, email);
     await assert.rejects(
       confirmar,
-      /redirección \/libro_IC_DRCBE\/bienvenida$/,
+      { message: "redirección /libro_IC_DRCBE/" + destino },
     );
     return navegador;
   };
@@ -229,7 +229,7 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
   await t.test(
     "coordinación asigna por lista y rechaza un lote con dominio incompleto",
     async () => {
-      coordinacion = await entrar(fixture.libro_equipo[0].email);
+      coordinacion = await entrar(fixture.libro_equipo[0].email, "coordinacion");
       assert.equal(
         (
           await a.admin.from("libro_capitulos").insert([
@@ -838,7 +838,7 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
         ).ok,
         true,
       );
-      await entrar("equipo@cucei.udg.mx");
+      await entrar("equipo@cucei.udg.mx", "coordinacion");
       assert.equal((await a.obtenerSesionLibro()).esCoordinador, true);
     },
   );
@@ -869,7 +869,7 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
       fixture.libro_config[0].registro_abierto = true;
       const email = "local.ficticio@academicos.udg.mx";
       fixture.libro_equipo.push({ email });
-      await entrar(email);
+      await entrar(email, "coordinacion");
       assert.equal((await a.guardarMisDatosAction(datos)).ok, true);
       const u = await a.obtenerSesionLibro();
       assert.ok(u.perfil);
@@ -931,5 +931,41 @@ test("centros: del enlace al acta firmada y al retiro de la asignación, sin alt
       );
     },
   );
+  for (const dominio of ["arizona.edu", "hcg.gob.mx"]) {
+    await t.test("acceso directo al tablero sin perfil y baja inmediata en " + dominio, async () => {
+      const email = "coordinacion.ficticia@" + dominio;
+      const mensajes = a.buzon.length;
+      a.cambiar(coordinacion);
+      assert.equal((await a.asignarAction({ texto: email + ": 1" })).ok, false);
+      assert.equal((await a.agregarEquipoAction({ email, nota: "" })).ok, false);
+      fixture.libro_equipo.push({ email });
+      assert.deepEqual(await pedir("otra.persona@" + dominio), { ok: true });
+      assert.equal(a.buzon.length, mensajes);
+      const navegador = await entrar(email, "coordinacion");
+      const u = await a.exigirCoordinador();
+      assert.equal(u.email, email);
+      assert.equal(u.perfil, null);
+      assert.equal(await a.puedeLeerCapitulo(u, capituloId), true);
+      assert.equal(await a.puedeLeerCapitulo(u, otroId), true);
+      assert.equal(await a.invitacionPendiente(), null);
+      assert.deepEqual(fixture.usuarios, usuarios);
+      assert.deepEqual(fixture.usuario_roles, roles);
+      a.cambiar(coordinacion);
+      assert.equal((await a.quitarEquipoAction({ email })).ok, true);
+      a.cambiar(navegador);
+      assert.equal(await a.obtenerSesionLibro(), null);
+      await assert.rejects(a.exigirCoordinador, /ingresar$/);
+    });
+  }
+  await t.test("retirar la coordinación externa invalida un enlace sin canjear", async () => {
+    const email = "baja.ficticia@arizona.edu";
+    fixture.libro_equipo.push({ email });
+    a.cambiar();
+    assert.deepEqual(await pedir("  " + email.toUpperCase() + " "), { ok: true });
+    assert.equal(a.buzon.at(-1).para, email);
+    fixture.libro_equipo.pop();
+    assert.equal((await confirmar()).ok, false);
+    assert.equal(await a.obtenerSesionLibro(), null);
+  });
   assert.deepEqual(await (await simular(BASE + "/test/errores")).json(), []);
 });

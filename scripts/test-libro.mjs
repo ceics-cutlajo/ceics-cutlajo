@@ -66,7 +66,7 @@ const cc = cargar("src/lib/libro/editorial.ts");
 const reglas = cargar("src/lib/libro/reglas.ts");
 const { esCorreoLibro, esCentroAdicional } = cargar("src/lib/libro/correos.ts");
 const { esEmailUdgValido } = cargar("src/lib/auth/dominios-udg.ts");
-const { admiteAccesoLibro } = cargar("src/lib/libro/invitacion.ts");
+const { consultarAccesoLibro, rolLibro } = cargar("src/lib/libro/invitacion.ts");
 const confianza = cargar("src/lib/libro/confianza.ts");
 const constantes = cargar("src/lib/libro/constantes.ts");
 const formatos = cargar("src/lib/libro/acta/formatos.ts");
@@ -477,14 +477,29 @@ test("el perfil por sí solo no da acceso en ningún centro de la UDG", async ()
     const email = `revisor@${dominio}.udg.mx`;
     filas.libro_perfiles[0].email = email;
     filas.libro_asignaciones[0].revisor_email = email;
-    assert.equal(await admiteAccesoLibro(admin, email), false);
+    assert.equal(await consultarAccesoLibro(admin, email), null);
     filas.libro_asignaciones[0].activa = true;
-    assert.equal(await admiteAccesoLibro(admin, email), true);
-    assert.equal(await admiteAccesoLibro(admin, "otro@cualtos.udg.mx"), false);
+    assert.equal(await consultarAccesoLibro(admin, email), "revisor");
+    assert.equal(await consultarAccesoLibro(admin, "otro@cualtos.udg.mx"), null);
     filas.libro_asignaciones[0].activa = false;
     filas.libro_equipo.push({ email });
-    assert.equal(await admiteAccesoLibro(admin, email), true);
+    assert.equal(await consultarAccesoLibro(admin, email), "coordinacion");
     filas.libro_equipo.pop();
+  }
+});
+
+test("coordinación externa requiere alta expresa y no amplía el padrón de revisores o CEICS", () => {
+  for (const dominio of ["arizona.edu", "hcg.gob.mx"]) {
+    const email = "prueba.ficticia@" + dominio;
+    assert.equal(esEmailUdgValido(email), false);
+    assert.equal(esCorreoLibro(email), false);
+    assert.equal(rolLibro(email, false, false), null);
+    assert.equal(rolLibro(email, false, true), null);
+    assert.equal(rolLibro(email, true, false), "coordinacion");
+    for (const ajeno of [email + ".example.org", "prueba@sub." + dominio,
+      "prueba+alias@" + dominio, "prueba@example.org"]) {
+      assert.equal(rolLibro(ajeno, true, true), null);
+    }
   }
 });
 
